@@ -48,7 +48,7 @@ pub struct DisplayText {
     pub title: String,
     #[serde(default)]
     pub description: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "localized_fields")]
     pub fields: BTreeMap<String, FieldText>,
 }
 
@@ -58,6 +58,23 @@ pub struct FieldText {
     pub label: String,
     #[serde(default)]
     pub description: String,
+}
+
+fn localized_fields<'de, D>(deserializer: D) -> Result<BTreeMap<String, FieldText>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Fields {
+        Named(BTreeMap<String, FieldText>),
+        LegacyEmpty([(); 0]),
+    }
+
+    match Fields::deserialize(deserializer)? {
+        Fields::Named(fields) => Ok(fields),
+        Fields::LegacyEmpty([]) => Ok(BTreeMap::new()),
+    }
 }
 
 impl Entry {
@@ -156,6 +173,32 @@ pub fn parse_document(text: &str) -> Result<Entry> {
     entry.hash = format!("{:x}", Sha256::digest(text));
     Ok(entry)
 }
+
+fn parse_catalog_file(text: &str, path: &str) -> Result<Entry> {
+    if text.lines().any(|line| {
+        matches!(
+            line.trim(),
+            "```json" | "<summary>Catalog metadata (JSON)</summary>"
+        )
+    }) {
+        return parse_document(text);
+    }
+
+    let title = text
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("# "))
+        .unwrap_or(path)
+        .to_string();
+    Ok(Entry {
+        schema_version: 1,
+        kind: "configuration".into(),
+        reference: path.into(),
+        title,
+        body: text.trim().into(),
+        hash: format!("{:x}", Sha256::digest(text)),
+        ..Default::default()
+    })
+}
 // Deliberately accepts only explicit, top-level, static play host declarations.
 // Unsupported YAML/Jinja yields no preset; it is never guessed or executed.
 fn static_scope(text: &str) -> Option<Vec<String>> {
@@ -228,7 +271,7 @@ pub fn scan(root: &Path) -> Result<(Vec<Entry>, Vec<String>)> {
             if fs::metadata(&path)?.len() > 512 * 1024 {
                 bail!("Datei zu gross")
             }
-            parse_document(&fs::read_to_string(&path)?)
+            parse_catalog_file(&fs::read_to_string(&path)?, &relative)
         })();
         match parsed {
             Ok(mut e) => {
@@ -520,6 +563,26 @@ mod tests {
     fn does_not_execute_markdown() {
         let e=parse_document("# Titel\n```json\n{\"schema_version\":1,\"kind\":\"command\",\"ref\":\"base\"}\n```\n$(touch /tmp/never)").unwrap();
         assert!(e.body.contains("$(touch"));
+    }
+    #[test]
+    fn plain_guides_have_no_executable_metadata() {
+        let path = "descriptions/releases/allgm.md";
+        let entry = parse_catalog_file("# Versionshinweise\n\n`base-all`", path).unwrap();
+        assert_eq!(entry.reference, path);
+        assert_eq!(entry.kind, "configuration");
+        assert_eq!(entry.title, "Versionshinweise");
+        assert!(!entry.documented && entry.fields.is_empty());
+        assert!(
+            parse_catalog_file("# Guide\n<summary>Catalog metadata (JSON)</summary>", path)
+                .is_err()
+        );
+    }
+    #[test]
+    fn legacy_empty_localized_fields_are_accepted() {
+        let text = "```json\n{\"schema_version\":1,\"kind\":\"configuration\",\"ref\":\"guide\",\"i18n\":{\"de\":{\"fields\":[]}}}\n```";
+        let entry = parse_catalog_file(text, "descriptions/guide.md").unwrap();
+        assert!(entry.i18n["de"].fields.is_empty());
+        assert!(parse_document(&text.replace("[]", "[{}]")).is_err());
     }
     #[test]
     fn secrets_rejected() {

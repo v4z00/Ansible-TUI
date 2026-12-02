@@ -1,3 +1,8 @@
+s0.3.2 – 02.12.2026
+Reine Markdown-Anleitungen sind im Controller-Katalog lesbar. Leere Listen
+in älteren Übersetzungsfeldern werden akzeptiert. Ungültige strukturierte
+Metadaten meldet die Prüfung weiterhin. Die Konfiguration bleibt verwendbar.
+
 0.3.1 – Dokumentation und Katalogsprache
 README und Bedienhilfe sind auch auf Englisch verfügbar. Neue eigenständige Projekte bieten bei der Einrichtung eine Sprachauswahl an. Für bestehende Projekte ist keine Änderung nötig.
 
