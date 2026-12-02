@@ -1,4 +1,4 @@
-s0.3.2 – 02.12.2026
+0.3.2 – 02.12.2026
 Reine Markdown-Anleitungen sind im Controller-Katalog lesbar. Leere Listen
 in älteren Übersetzungsfeldern werden akzeptiert. Ungültige strukturierte
 Metadaten meldet die Prüfung weiterhin. Die Konfiguration bleibt verwendbar.

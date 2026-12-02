@@ -1,6 +1,6 @@
 Ansible TUI changelog · German release notes in CHANGELOG.de.txt
 
-s0.3.2 – 2026-12-02
+0.3.2 – 2026-12-02
 Plain Markdown guides in the controller catalogue are displayed as read-only
 documentation. Legacy empty translated field lists are accepted. Invalid
 structured metadata still fails validation. No configuration changes are required.
