@@ -457,7 +457,11 @@ else: print('MOCK_REMOTE_ACTION')
             except RuntimeError:
                 pass
             print('PASS: ungueltige Metadaten sichtbar und vor Auftragsstart abgewiesen')
-            rss=subprocess.run(['ps','-o','rss=','-p',str(daemon.pid)],capture_output=True,text=True).stdout.strip()
+            proc_status = Path(f'/proc/{daemon.pid}/status')
+            if proc_status.is_file():
+                rss = next(line.split()[1] for line in proc_status.read_text().splitlines() if line.startswith('VmRSS:'))
+            else:
+                rss = subprocess.check_output(['ps','-o','rss=','-p',str(daemon.pid)], text=True).strip()
             print('INFO: Koordinator-RSS im neutralen Test, KiB:',rss)
         finally:
             if daemon and daemon.poll() is None:

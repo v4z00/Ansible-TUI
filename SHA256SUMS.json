@@ -138,7 +138,7 @@
       "mode": "0644"
     },
     "tests/integration.py": {
-      "sha256": "8f7bf4b253e6475950479e1c34809153110de8b399d51596a880367a80486991",
+      "sha256": "7fe8b2500fad0935923fb02d056c50d95e9dc9f57aabb3f64645bf50d4e45b4a",
       "mode": "0755"
     },
     "tests/lifecycle.py": {
