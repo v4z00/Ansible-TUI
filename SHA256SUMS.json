@@ -1,0 +1,153 @@
+{
+  "schema": 1,
+  "files": {
+    ".ansible-lint": {
+      "sha256": "caffdce8b6ae18b88bf6084454adb3042bcad16452abf534c5ffec27df4ea612",
+      "mode": "0644"
+    },
+    ".githooks/pre-commit": {
+      "sha256": "97ccd6bdf0868deffb57c73bc86f686ab38cadf7b225c1217fb8140d04d3ed53",
+      "mode": "0755"
+    },
+    ".githooks/staging_manifest.py": {
+      "sha256": "12ff0ae0ea43acbfb6773b6939db3d51a4dfb71465fbe69d07065be838845820",
+      "mode": "0644"
+    },
+    ".github/workflows/ci.yml": {
+      "sha256": "4777fba8bb0cd7c5b973e60c34f35030a9c0cc8a516a70b7eded0f70252777a0",
+      "mode": "0644"
+    },
+    ".gitignore": {
+      "sha256": "43f4bd4a1c7ceebbd90412c12014b857d2a820ed0ccba086c3418e9bea6318e7",
+      "mode": "0644"
+    },
+    "API.de.txt": {
+      "sha256": "bba4d94c0ce0f5998afd353c27338df4f5e8c4efc1bcdac2df712d919a85bb00",
+      "mode": "0644"
+    },
+    "API.txt": {
+      "sha256": "0f58551988147ca7c4ac8ba2a04824fc67e06da89f7950467615d9488f92fc49",
+      "mode": "0644"
+    },
+    "CHANGELOG.de.txt": {
+      "sha256": "84dd9d68de4a1b2b10a277921ec8668534a2ae76d7887034eb6dada7ea22bcbc",
+      "mode": "0644"
+    },
+    "CHANGELOG.txt": {
+      "sha256": "403a2e5355b6a8e956612795a81392d92ac81b513383ea492664b09a09c6d9e2",
+      "mode": "0644"
+    },
+    "Cargo.lock": {
+      "sha256": "5b531828869c3895a151451e8722fdc85d5fc3f170242339a9cddcf1135d718b",
+      "mode": "0644"
+    },
+    "Cargo.toml": {
+      "sha256": "9dac2cac1d7f908b092843c8dca3690df0c2435a957bc7fe4d752b0376736ac7",
+      "mode": "0644"
+    },
+    "LICENSE": {
+      "sha256": "05fc5c2cb768e145ac6e8a5a170e73e97ac86acb6d66e03431f620be701d0829",
+      "mode": "0644"
+    },
+    "README.de.md": {
+      "sha256": "8c32bfee97c57e68db159d5cb869ec8ee3170e60b3de6105557508a8485ec6b9",
+      "mode": "0644"
+    },
+    "README.md": {
+      "sha256": "df9d34493d7a64c0128a5961b9e896d4ea487e5413058c6f437cd60a228099e0",
+      "mode": "0644"
+    },
+    "SECURITY.md": {
+      "sha256": "cbe5ab2f5777f5ae115cc2796991f455a5738e305bd624f6a3ebb40493fdb321",
+      "mode": "0644"
+    },
+    "THIRD_PARTY.txt": {
+      "sha256": "a0bd4ac067909565f95133ef6dccdea6590d88ff26f639710a553ee3bdb4633e",
+      "mode": "0644"
+    },
+    "descriptions/entwicklung.txt": {
+      "sha256": "1368a6e216b40c998929cfddc40d0c8822c8a23cd4dc7a3a74734f7bd11544c0",
+      "mode": "0644"
+    },
+    "descriptions/installation.md": {
+      "sha256": "35898701a67f9f9959958e0197f0baba6fa9e697f4eba6b4be8beb2a302afa9a",
+      "mode": "0644"
+    },
+    "descriptions/oberflaeche.md": {
+      "sha256": "79a3b62f1abe7040c92aaae907bfa678375948d0dcd629407678978b4c3e41ca",
+      "mode": "0644"
+    },
+    "docs/BETRIEB.txt": {
+      "sha256": "17ae5a04497a662343f2079cfa467f9a176d9c250d9440f7ef861e8e7dfbb352",
+      "mode": "0644"
+    },
+    "docs/OPERATIONS.md": {
+      "sha256": "c5b03b0c5c949080513eb9bc45b3880c5feb12ba1170a9d5b8ae0ddd67035da4",
+      "mode": "0644"
+    },
+    "install.sh": {
+      "sha256": "716c9c7c1b2bdcf0f8997ff50153cd60d8bb366905aaac8293cbaa9bccb20029",
+      "mode": "0755"
+    },
+    "integration/ansible/strategy/mjh_linear.py": {
+      "sha256": "9039c1dadc2a9f228716eb82e63528aa0a36085365e99764491deb36fd4381a7",
+      "mode": "0644"
+    },
+    "src/catalog.rs": {
+      "sha256": "d1e4b9e36923f2b382e4701b28beb2fb2bff47b06afd31c902533295451595e4",
+      "mode": "0644"
+    },
+    "src/config.rs": {
+      "sha256": "4ebdbae99a1712f07d174290792019881d5bb7366bb0c79f627b3f68f132c797",
+      "mode": "0644"
+    },
+    "src/db.rs": {
+      "sha256": "e3a49a1d6b68e4a56c5a8ed49d4810118541771c465d4e49d00b086a9344ce7e",
+      "mode": "0644"
+    },
+    "src/main.rs": {
+      "sha256": "c60e90dbca47487adfbccf0933b8485908ca849344709806e7ac942131feb703",
+      "mode": "0644"
+    },
+    "src/preferences.rs": {
+      "sha256": "35df3bd82d53d2f47e923c0a72238564afb4b502516e8559412752c6fbcf41dc",
+      "mode": "0644"
+    },
+    "src/runtime.rs": {
+      "sha256": "73033f949ff0ad0f0bdc4ce4b6c2f17d01b93be937f017a7276c6577dc1e3157",
+      "mode": "0644"
+    },
+    "src/service.rs": {
+      "sha256": "f6cf30d2fbf7d7fd05ab318f3ef43d25d575f6cce7d1acd3bf103599b77aa467",
+      "mode": "0644"
+    },
+    "src/ui.rs": {
+      "sha256": "9f3f45e83d31840a83860c4594d25e5a6f290b149ee4fd08c82e95ef3de93542",
+      "mode": "0644"
+    },
+    "tests/ansible_adapter.py": {
+      "sha256": "b75b83560566043e9be106466627106ec7d68b96a8e117eacb9eae9e72415a78",
+      "mode": "0644"
+    },
+    "tests/docker_interaction.py": {
+      "sha256": "82c2aa58a78527289a8ce4a19db6430d949ed1ece0b4c6ab7d92977e11f056da",
+      "mode": "0644"
+    },
+    "tests/installer.py": {
+      "sha256": "d9a5c894a7f26cc276f05001fb77928c6daef31b96ef123736a166e41dcb34c2",
+      "mode": "0644"
+    },
+    "tests/integration.py": {
+      "sha256": "440430c4ba241686a34d7de38e550b6ad9c59b46e2e3849e87d2bf6e1c590698",
+      "mode": "0755"
+    },
+    "tests/lifecycle.py": {
+      "sha256": "465e85271deee69062830873788761cb20f7cd9a10c3ad8ed77a9200b87a0024",
+      "mode": "0644"
+    },
+    "tests/standalone.py": {
+      "sha256": "30bbb15240859f05d7936c5c54ee00458c0aeed7630846e88f1dfe9805f98b6e",
+      "mode": "0644"
+    }
+  }
+}

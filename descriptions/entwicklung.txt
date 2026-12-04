@@ -39,3 +39,11 @@ python3 tests/lifecycle.py --binary target/debug/ansible-tui --tmux "$(command -
 
 Lokal werden die Integrationstests mit einem separaten tmux-Socket,
 temporären Dateien und Testdaten ausgeführt.
+
+Enable manifest regeneration once in each TUI checkout.
+
+git config core.hooksPath .githooks
+python3 .githooks/staging_manifest.py verify HEAD
+
+Einmal je TUI-Checkout die automatische Manifest-Erzeugung einschalten.
+Danach prüft der verify-Aufruf die SHA-256-Werte und Dateimodi des Git-Commits.

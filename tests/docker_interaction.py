@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Real MJH + tmux + local Ansible: background ack and foreground input/return."""
-import argparse,json,os,shlex,socket,subprocess,tempfile,time
+import argparse,json,shlex,socket,subprocess,tempfile,time
 from pathlib import Path
 
 def wait(check,timeout=25):

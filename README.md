@@ -2,6 +2,8 @@
 
 # Ansible TUI
 
+[![CI (staging)](https://github.com/v4z00/Ansible-TUI/actions/workflows/ci.yml/badge.svg?branch=staging)](https://github.com/v4z00/Ansible-TUI/actions/workflows/ci.yml?query=branch%3Astaging)
+
 I use this terminal interface to pick an Ansible operation, check which hosts it will touch and find the result afterwards. It works with a regular Ansible project. On an [Ansible-Allgm controller](https://github.com/v4z00/Ansible-Allgm) it also reads the registered commands, their descriptions and the fields for each form.
 
 ## A first run

@@ -2,6 +2,8 @@
 
 # Ansible-TUI
 
+[![CI (staging)](https://github.com/v4z00/Ansible-TUI/actions/workflows/ci.yml/badge.svg?branch=staging)](https://github.com/v4z00/Ansible-TUI/actions/workflows/ci.yml?query=branch%3Astaging)
+
 Hallöchen, mit Ansible TUI bediene ich Ansible direkt im Terminal. Ich kann Playbooks auswählen, vor dem Start die Zielhosts prüfen und später im Verlauf nachsehen, wie ein Lauf ausgegangen ist.
 
 Auf einem Controller mit [Ansible-Allgm](https://github.com/v4z00/Ansible-Allgm) zeigt die TUI auch die dort registrierten Befehle und ihre Beschreibungen. Du kannst sie ebenso mit einem eigenständigen Ansible-Projekt verwenden.
