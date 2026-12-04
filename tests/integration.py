@@ -233,12 +233,19 @@ else: print('MOCK_REMOTE_ACTION')
             baseline_jobs=len(api('jobs.list'))
             click_page(4,'Docker')
 
-            wait_for(lambda:len(api('hosts.list'))==1)
-            wait_for(lambda:'Host waehlen' in tmux('capture-pane','-p','-t',ui))
+            def docker_pane():
+                return tmux('capture-pane','-p','-t',ui)
+
+            wait_for(lambda: any(host['host']=='demo-host' and host['state']=='ready'
+                                 for host in api('docker.hosts')['hosts']))
+            wait_for(lambda:'demo-host' in docker_pane() and 'Host waehlen' in docker_pane())
             click_text('Host waehlen')
-            wait_for(lambda:'demo-host' in tmux('capture-pane','-p','-t',ui))
+            wait_for(lambda:'Docker-Deploymenthost waehlen' in docker_pane())
             click_text('demo-host')
-            wait_for(lambda:'demo-container' in tmux('capture-pane','-p','-t',ui))
+            try:
+                wait_for(lambda:'demo-container' in docker_pane())
+            except AssertionError as error:
+                raise AssertionError(f'Docker host selection did not display the ready snapshot:\n{docker_pane()}') from error
             click_text('Logs')
             wait_for(lambda:'Auftrag pruefen' in tmux('capture-pane','-p','-t',ui))
             assert len(api('jobs.list'))==baseline_jobs
