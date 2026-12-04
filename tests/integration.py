@@ -154,24 +154,49 @@ else: print('MOCK_REMOTE_ACTION')
                     os.kill(pid,signal.SIGTERM)
                     os.close(fd)
                     os.waitpid(pid,0)
-            def click_text(text):
-                lines=tmux('capture-pane','-p','-t',ui).splitlines()
-                matches=[(line.find(text),y) for y,line in enumerate(lines) if text in line and '│' in line[:line.find(text)] and '│' in line[line.find(text)+len(text):]]
-                if not matches and 'Alle Aktionen' not in '\n'.join(lines):
-                    tmux('send-keys','-t',ui,'C-k')
-                    wait_for(lambda:'Alle Aktionen' in tmux('capture-pane','-p','-t',ui))
-                    return click_text(text)
-                assert matches,(text,lines)
-                x,y=matches[-1]
+            def capture_ui():
+                return tmux('capture-pane','-p','-t',ui)
+
+            def click(x, y):
                 sequence=f'\x1b[<0;{x+1};{y+1}M\x1b[<0;{x+1};{y+1}m'
                 tmux('send-keys','-t',ui,'-l',sequence)
+
+            def text_position(screen, text):
+                matches = []
+                for y, line in enumerate(screen.splitlines()):
+                    x = line.find(text)
+                    if x >= 0 and '│' in line[:x] and '│' in line[x+len(text):]:
+                        matches.append((x, y))
+                return matches[-1] if matches else None
+
+            def click_text(text, *, in_dialog=None):
+                def visible_position():
+                    screen = capture_ui()
+                    if in_dialog is None or in_dialog in screen:
+                        return text_position(screen, text)
+                try:
+                    click(*wait_for(visible_position))
+                except AssertionError as error:
+                    raise AssertionError(f'Cannot click {text!r}:\n{capture_ui()}') from error
+
+            def click_action(text):
+                screen = capture_ui()
+                if text_position(screen, text) is None and 'Alle Aktionen' not in screen:
+                    tmux('send-keys','-t',ui,'C-k')
+                    click_text(text, in_dialog='Alle Aktionen')
+                else:
+                    click_text(text)
+
             def click_page(number,label):
                 import re
-                lines=tmux('capture-pane','-p','-t',ui).splitlines()
-                match=next((m,y) for y,line in enumerate(lines) if (m:=re.search(r'\b'+str({1:1,2:2,3:3,4:4,6:5,7:6,8:7}[number])+r'\s+'+label,line)))
-                m,y=match;x=m.start()
-                tmux('send-keys','-t',ui,'-l',f'\x1b[<0;{x+1};{y+1}M\x1b[<0;{x+1};{y+1}m')
-                wait_for(lambda:label in tmux('capture-pane','-p','-t',ui).splitlines()[3][20:])
+                shortcut = {1:1,2:2,3:3,4:4,6:5,7:6,8:7}[number]
+                navigation = re.compile(rf'\b{shortcut}\s+{re.escape(label)}')
+                def position():
+                    for y, line in enumerate(capture_ui().splitlines()):
+                        if match := navigation.search(line[:20]):
+                            return match.start(), y
+                click(*wait_for(position))
+                wait_for(lambda:len(lines := capture_ui().splitlines()) > 3 and label in lines[3][20:])
             tmux('send-keys','-t',ui,'C-g')
             wait_for(lambda:'Tastenhilfe' in tmux('capture-pane','-p','-t',ui))
             tmux('send-keys','-t',ui,'Escape')
@@ -200,7 +225,7 @@ else: print('MOCK_REMOTE_ACTION')
             click_text('Vorschau Ctrl+P')
             wait_for(lambda:'Auftrag pruefen' in tmux('capture-pane','-p','-t',ui))
             assert not api('jobs.list')
-            click_text('Starten')
+            click_text('Starten', in_dialog='Auftrag pruefen')
             wait_for(lambda:(project/'base-argv.json').exists())
             assert json.loads((project/'base-argv.json').read_text())==['--limit','group-119']
             wait_for(lambda:any(j['code']==0 for j in api('jobs.list')))
@@ -233,13 +258,16 @@ else: print('MOCK_REMOTE_ACTION')
             baseline_jobs=len(api('jobs.list'))
             click_page(4,'Docker')
 
-            wait_for(lambda:len(api('hosts.list'))==1)
-            wait_for(lambda:'Host waehlen' in tmux('capture-pane','-p','-t',ui))
-            click_text('Host waehlen')
-            wait_for(lambda:'demo-host' in tmux('capture-pane','-p','-t',ui))
-            click_text('demo-host')
-            wait_for(lambda:'demo-container' in tmux('capture-pane','-p','-t',ui))
-            click_text('Logs')
+            wait_for(lambda: any(host['host']=='demo-host' and host['state']=='ready'
+                                 for host in api('docker.hosts')['hosts']))
+            wait_for(lambda:'demo-host' in capture_ui())
+            click_action('Host waehlen')
+            click_text('demo-host', in_dialog='Docker-Deploymenthost waehlen')
+            try:
+                wait_for(lambda:'demo-container' in capture_ui())
+            except AssertionError as error:
+                raise AssertionError(f'Docker host selection did not display the ready snapshot:\n{capture_ui()}') from error
+            click_action('Logs')
             wait_for(lambda:'Auftrag pruefen' in tmux('capture-pane','-p','-t',ui))
             assert len(api('jobs.list'))==baseline_jobs
             click_text('Zurueck')
@@ -400,18 +428,22 @@ else: print('MOCK_REMOTE_ACTION')
             click_page(6,'Sitzungen')
             wait_for(lambda:'Ansible demo' in tmux('capture-pane','-p','-t',ui))
             click_text('Ansible demo')
-            click_text('Fehler quittieren')
+            click_action('Fehler quittieren')
             wait_for(lambda:'Auftrag pruefen' in tmux('capture-pane','-p','-t',ui))
-            click_text('Starten')
+            click_text('Starten', in_dialog='Auftrag pruefen')
             wait_for(lambda:any(j['label']=='Ansible demo' and j.get('acknowledged_at') for j in api('jobs.list')))
             try:wait_for(lambda:'Quittiert' in tmux('capture-pane','-p','-t',ui))
             except AssertionError:
                 print('QUITTIERUNG_SCREEN',tmux('capture-pane','-p','-t',ui),flush=True);raise
-            click_text('Ausgabelog leeren');click_text('Starten')
+            click_action('Ausgabelog leeren')
+            click_text('Starten', in_dialog='Auftrag pruefen')
             wait_for(lambda:'Ausgabelog samt Rotationen geleert' in tmux('capture-pane','-p','-t',ui))
-            click_text('Terminal schliessen');click_text('Starten')
+            click_action('Terminal schliessen')
+            click_text('Starten', in_dialog='Auftrag pruefen')
             wait_for(lambda:'Beendetes Terminal geschlossen' in tmux('capture-pane','-p','-t',ui))
-            click_page(7,'Verlauf');click_text('Verlauf leeren');click_text('Starten')
+            click_page(7,'Verlauf')
+            click_action('Verlauf leeren')
+            click_text('Starten', in_dialog='Auftrag pruefen')
             wait_for(lambda:[e['action'] for e in api('events.list')]==['events.cleared'])
             print('PASS: echte Maus fuer Quittieren/gruene Anzeige, Ausgabelog leeren, beendetes Terminal schliessen und Verlaufleeren mit Vorschau')
             # An invalid description is reported and never executed.
@@ -425,7 +457,11 @@ else: print('MOCK_REMOTE_ACTION')
             except RuntimeError:
                 pass
             print('PASS: ungueltige Metadaten sichtbar und vor Auftragsstart abgewiesen')
-            rss=subprocess.run(['ps','-o','rss=','-p',str(daemon.pid)],capture_output=True,text=True).stdout.strip()
+            proc_status = Path(f'/proc/{daemon.pid}/status')
+            if proc_status.is_file():
+                rss = next(line.split()[1] for line in proc_status.read_text().splitlines() if line.startswith('VmRSS:'))
+            else:
+                rss = subprocess.check_output(['ps','-o','rss=','-p',str(daemon.pid)], text=True).strip()
             print('INFO: Koordinator-RSS im neutralen Test, KiB:',rss)
         finally:
             if daemon and daemon.poll() is None:

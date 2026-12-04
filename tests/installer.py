@@ -42,7 +42,7 @@ def run(*args, cwd=None, env=None, success=True):
     return result.stdout
 
 
-def main():
+def test_installer():
     with tempfile.TemporaryDirectory(prefix="atui-installer-") as temp:
         root = Path(temp)
         remote = root / "remote"
@@ -121,4 +121,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    test_installer()
