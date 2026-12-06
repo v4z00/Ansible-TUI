@@ -14,7 +14,7 @@
       "mode": "0644"
     },
     ".github/workflows/ci.yml": {
-      "sha256": "86d3c05ba7ba5c6efb70b9336954fb1731c275d6eb23765dfb9fd8b2d87938a4",
+      "sha256": "fe3e0ecee44668eea123548cd0984952f76b1f7b34f6bffc3ec68fbaed248e7e",
       "mode": "0644"
     },
     ".gitignore": {
