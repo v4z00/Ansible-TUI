@@ -10,7 +10,7 @@
       "mode": "0755"
     },
     ".githooks/staging_manifest.py": {
-      "sha256": "12ff0ae0ea43acbfb6773b6939db3d51a4dfb71465fbe69d07065be838845820",
+      "sha256": "8e79fc1e07558ee36a759ea38336c89f173cc3a2e477f224cbf93e0cefd39257",
       "mode": "0644"
     },
     ".github/workflows/ci.yml": {
@@ -90,7 +90,11 @@
       "mode": "0755"
     },
     "integration/ansible/strategy/mjh_linear.py": {
-      "sha256": "9039c1dadc2a9f228716eb82e63528aa0a36085365e99764491deb36fd4381a7",
+      "sha256": "77998b51f00ecf1e5859f9432f2483e88e7f0f1357b1677c42a5f10fb1e1a1b8",
+      "mode": "0644"
+    },
+    "ruff.toml": {
+      "sha256": "238254988676840e345ed1374abea15f7ae4c577baa0c8786bfa327ca0971be5",
       "mode": "0644"
     },
     "src/catalog.rs": {
@@ -126,27 +130,27 @@
       "mode": "0644"
     },
     "tests/ansible_adapter.py": {
-      "sha256": "b75b83560566043e9be106466627106ec7d68b96a8e117eacb9eae9e72415a78",
+      "sha256": "9544324d9b8c30dab259f0e07abc1603334dcb5827c1a50bf2f344f7c789a62e",
       "mode": "0644"
     },
     "tests/docker_interaction.py": {
-      "sha256": "82c2aa58a78527289a8ce4a19db6430d949ed1ece0b4c6ab7d92977e11f056da",
+      "sha256": "098f4bb46c5c470452ea426b9d2b8607c51f8cdc2086911f4c64c9fdc3930696",
       "mode": "0644"
     },
     "tests/installer.py": {
-      "sha256": "67cc33b77e7c8f884a188c545d9bfdfe1cd715d10680d20d14a3da6a1150757c",
+      "sha256": "1fd1716c07aff32efe1bcdbe36c707f00a27c4a1f2072e133ea92f4d4a340621",
       "mode": "0644"
     },
     "tests/integration.py": {
-      "sha256": "7fe8b2500fad0935923fb02d056c50d95e9dc9f57aabb3f64645bf50d4e45b4a",
+      "sha256": "338728a0853c05bea2d744a56610666354dec20de3bc66d01153e02012f599db",
       "mode": "0755"
     },
     "tests/lifecycle.py": {
-      "sha256": "465e85271deee69062830873788761cb20f7cd9a10c3ad8ed77a9200b87a0024",
+      "sha256": "3d964828e4330218492f0a57668e5857b54a11dabbe7bb9555fa458d0bb2b124",
       "mode": "0644"
     },
     "tests/standalone.py": {
-      "sha256": "30bbb15240859f05d7936c5c54ee00458c0aeed7630846e88f1dfe9805f98b6e",
+      "sha256": "a83c2d2b856caae1d856719ffb3945f52cb974d67ace9f54a8af1c8caf773db0",
       "mode": "0644"
     }
   }

@@ -4,6 +4,7 @@ No project files or terminal answers are changed. Only the existing summary's
 pure acknowledgement becomes a one-second pause. Actual tty input is signalled
 without persisting prompts, answers, variables or secrets.
 """
+
 import json
 import os
 import tempfile
@@ -14,21 +15,22 @@ from ansible.utils.display import Display
 SUMMARY_TAG = 'controller_docker_summary_ack'
 LEGACY_TASK = 'TASK 9.3: Zusammenfassung im Terminal anzeigen und auf Bestätigung warten'
 LEGACY_PROMPT = ('Deployment Zusammenfassung (Logfile-Inhalt):', 'Drücken Sie Enter, um fortzufahren.')
-SUMMARY_PROMPT = ("Deployment summary (log contents):\n"
-                  "{{ lookup('file', log_file) }}\n"
-                  "Press Enter to continue.")
+SUMMARY_PROMPT = "Deployment summary (log contents):\n{{ lookup('file', log_file) }}\nPress Enter to continue."
 
 
 def is_summary_ack(task):
     args = task.args or {}
-    if (task.action not in ('pause', 'ansible.builtin.pause', 'ansible.legacy.pause')
-            or set(args) - {'prompt', 'echo'} or args.get('echo', True) is not True
-            or task.register or not isinstance(args.get('prompt'), str)):
+    if (
+        task.action not in ('pause', 'ansible.builtin.pause', 'ansible.legacy.pause')
+        or set(args) - {'prompt', 'echo'}
+        or args.get('echo', True) is not True
+        or task.register
+        or not isinstance(args.get('prompt'), str)
+    ):
         return False
     if SUMMARY_TAG in (task.tags or ()):
         return args['prompt'].strip() == SUMMARY_PROMPT
-    lines = [line.strip() for line in args['prompt'].splitlines()
-             if line.strip() and set(line.strip()) != {'='}]
+    lines = [line.strip() for line in args['prompt'].splitlines() if line.strip() and set(line.strip()) != {'='}]
     if len(lines) != 3 or lines[1] not in ("{{ lookup('file', log_file) }}", '{{ lookup("file", log_file) }}'):
         return False
     prompt = lines[0], lines[2]

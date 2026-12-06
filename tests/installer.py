@@ -68,9 +68,7 @@ def test_installer():
         for key in (signer, foreign):
             run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key))
         allowed = trust / "tui.allowed"
-        allowed.write_text(
-            'fixture namespaces="git" ' + signer.with_suffix(".pub").read_text()
-        )
+        allowed.write_text('fixture namespaces="git" ' + signer.with_suffix(".pub").read_text())
         revoked = trust / "tui.revoked"
         revoked.touch()
         policy = trust / "policy.json"
@@ -156,9 +154,7 @@ def test_installer():
 
         assert "v0.2.9" in run(*setup, "--check", env=env)
         assert not prefix.exists()
-        assert "policy minimum" in run(
-            *setup, "--version", "v0.2.8", "--check", env=env, success=False
-        )
+        assert "policy minimum" in run(*setup, "--version", "v0.2.8", "--check", env=env, success=False)
         initial = ("--project", str(project), "--inventory", "inventory.yml")
         commands.mkdir()
         launcher.write_text("foreign command\n")
@@ -178,9 +174,7 @@ def test_installer():
         assert config.read_text() == "original configuration\n"
         assert (prefix / "releases/v0.2.9/ansible-tui").is_file()
         assert "Lade und baue" not in run(str(updater), env=env)
-        assert "Downgrade" in run(
-            str(updater), "--version", "v0.2.9", env=env, success=False
-        )
+        assert "Downgrade" in run(str(updater), "--version", "v0.2.9", env=env, success=False)
 
         tag("v0.2.11", broken=True)
         run(str(updater), env=env, success=False)
@@ -196,18 +190,15 @@ def test_installer():
             assert message in output and "Lade und baue" not in output
             assert not (prefix / "releases" / version).exists()
         revoked.write_text(signer.with_suffix(".pub").read_text())
-        output = run(
-            str(updater), "--version", "v0.2.10", "--check", env=env, success=False
-        )
+        output = run(str(updater), "--version", "v0.2.10", "--check", env=env, success=False)
         assert "Release verification failed" in output
         revoked.write_text("")
         run("git", "tag", "-f", "v0.2.10", cwd=remote)
-        assert "verändert" in run(
-            str(updater), "--version", "v0.2.10", "--check", env=env, success=False
-        )
+        assert "verändert" in run(str(updater), "--version", "v0.2.10", "--check", env=env, success=False)
         print(
             "PASS: Erstinstallation, Tags, Update, Wiederholung, Fremdbefehl, "
-            "Versionsschutz, fremde und gesperrte Schlüssel, unsignierte Tags, unpassende Metadaten und fehlgeschlagener Build"
+            "Versionsschutz, fremde und gesperrte Schlüssel, unsignierte Tags, unpassende Metadaten und "
+            "fehlgeschlagener Build"
         )
 
 

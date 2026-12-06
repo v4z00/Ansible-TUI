@@ -12,7 +12,7 @@ MANIFEST = "SHA256SUMS.json"
 
 
 def git(*args):
-    return subprocess.check_output(["git", *args])
+    return subprocess.check_output(["/usr/bin/git", *args])  # noqa: S603 - Fixed Git executable and argument vector.
 
 
 def tracked_files(ref):

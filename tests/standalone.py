@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Run a standard localhost playbook through the TUI with no tmux."""
+
+import contextlib
 import argparse
 import fcntl
 import json
@@ -35,9 +37,7 @@ def main():
         project = root / "project"
         project.mkdir()
         (project / "ansible.cfg").write_text("[defaults]\ninventory=inventory.yml\n")
-        (project / "inventory.yml").write_text(
-            "all:\n  hosts:\n    localhost:\n      ansible_connection: local\n"
-        )
+        (project / "inventory.yml").write_text("all:\n  hosts:\n    localhost:\n      ansible_connection: local\n")
         (project / "hello.yml").write_text(
             "- hosts: localhost\n"
             "  gather_facts: false\n"
@@ -47,9 +47,16 @@ def main():
         )
         descriptions = project / "descriptions" / "playbooks"
         descriptions.mkdir(parents=True)
-        contract = {"schema_version": 1, "kind": "playbook", "ref": "hello.yml", "title": "Legacy",
-                    "i18n": {"en": {"title": "English fixture", "description": "English playbook help"},
-                             "de": {"title": "Deutsche Probe", "description": "Deutsche Playbookhilfe"}}}
+        contract = {
+            "schema_version": 1,
+            "kind": "playbook",
+            "ref": "hello.yml",
+            "title": "Legacy",
+            "i18n": {
+                "en": {"title": "English fixture", "description": "English playbook help"},
+                "de": {"title": "Deutsche Probe", "description": "Deutsche Playbookhilfe"},
+            },
+        }
         (descriptions / "hello.md").write_text("Existing help\n\n```json\n" + json.dumps(contract) + "\n```\n")
         external = root / "outside.yml"
         external.write_text("[]\n")
@@ -87,8 +94,9 @@ def main():
             assert [entry["ref"] for entry in entries] == ["hello.yml"]
             request = json.dumps({"method": "catalog.list"})
             for lang, title in [("de", "Deutsche Probe"), ("en", "English fixture"), ("de", "Deutsche Probe")]:
-                proc = subprocess.run([*cmd, "--lang", lang, "api", request], env=env,
-                                      capture_output=True, text=True, check=True)
+                proc = subprocess.run(
+                    [*cmd, "--lang", lang, "api", request], env=env, capture_output=True, text=True, check=True
+                )
                 assert json.loads(proc.stdout)[0]["title"] == title
             assert not api("catalog.list", lang="xx")["ok"]
             assert api("catalog.list", lang="en")["data"][0]["body"] == "English playbook help"
@@ -119,7 +127,7 @@ def main():
                 try:
                     wait_for(read)
                 except AssertionError:
-                    raise AssertionError(f"Terminalanzeige {marker!r} fehlt: {output[-700:]!r}")
+                    raise AssertionError(f"Terminalanzeige {marker!r} fehlt: {output[-700:]!r}") from None
 
             see(b"ANSIBLE TUI")
             time.sleep(0.4)
@@ -140,13 +148,12 @@ def main():
             assert job["code"] == 0 and job["pane"] is None
             assert not Path(config["tmux_socket"]).exists()
             os.write(tty, b"\x11")  # Ctrl+Q
+
             # Drain terminal output while the PTY child exits.
             def exited():
                 if select.select([tty], [], [], 0.05)[0]:
-                    try:
+                    with contextlib.suppress(OSError):
                         os.read(tty, 65536)
-                    except OSError:
-                        pass
                 result = os.waitpid(ui, os.WNOHANG)
                 return result if result[0] else None
 
