@@ -1,4 +1,5 @@
 2026-12-06
+CI provisions OpenSSH in the Debian jobs and validates the grouped Dependabot configuration.
 CI checks repository Ruff settings and formatting. Weekly grouped dependency updates target staging.
 
 s0.3.3 – 2026-12-06

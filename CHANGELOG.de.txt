@@ -1,4 +1,5 @@
 2026-12-06
+CI installiert OpenSSH in den Debian-Jobs und prüft die gruppierte Dependabot-Konfiguration.
 CI prüft die Ruff-Regeln des Repositories und die Formatierung. Wöchentlich gruppierte Abhängigkeitsupdates zielen auf staging.
 
 s0.3.3 – 2026-12-06

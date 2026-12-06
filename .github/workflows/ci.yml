@@ -36,7 +36,7 @@ jobs:
           apt_command=(apt-get)
           if (( EUID != 0 )); then apt_command=(sudo apt-get); fi
           "${apt_command[@]}" update
-          "${apt_command[@]}" install -y --no-install-recommends ca-certificates git python3-venv build-essential curl tmux
+          "${apt_command[@]}" install -y --no-install-recommends ca-certificates git openssh-client python3-venv build-essential curl tmux
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
