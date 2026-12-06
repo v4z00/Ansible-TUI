@@ -13,6 +13,14 @@
       "sha256": "8e79fc1e07558ee36a759ea38336c89f173cc3a2e477f224cbf93e0cefd39257",
       "mode": "0644"
     },
+    ".github/CODEOWNERS": {
+      "sha256": "e4c55bf3814163a055e6f3f22fc55859c3d7609f3b17a58656c020d19f38b314",
+      "mode": "0644"
+    },
+    ".github/dependabot.yml": {
+      "sha256": "3109b9f93f1e07f9f3155d303d2387e228512b5687f35f028bfb6acbfd259a3e",
+      "mode": "0644"
+    },
     ".github/workflows/ci.yml": {
       "sha256": "fe3e0ecee44668eea123548cd0984952f76b1f7b34f6bffc3ec68fbaed248e7e",
       "mode": "0644"
@@ -30,11 +38,11 @@
       "mode": "0644"
     },
     "CHANGELOG.de.txt": {
-      "sha256": "99c8c95446a80bb134ba509535a3cbbc66eb6b7ceb6c417acebe5e62861d44dd",
+      "sha256": "c1092a591d73260d7de7cad70b5839a65998d7c9070e623039ca35060b5173f7",
       "mode": "0644"
     },
     "CHANGELOG.txt": {
-      "sha256": "3c4889fe8c22babed82fa9606ce0487072d75c0dbbc593304a0e0c346b4285ae",
+      "sha256": "a16c03d7834c828da098e29c034815213dcc5c128c15d03a0e7241f1ecdf967a",
       "mode": "0644"
     },
     "Cargo.lock": {
