@@ -30,11 +30,11 @@
       "mode": "0644"
     },
     "CHANGELOG.de.txt": {
-      "sha256": "84dd9d68de4a1b2b10a277921ec8668534a2ae76d7887034eb6dada7ea22bcbc",
+      "sha256": "99c8c95446a80bb134ba509535a3cbbc66eb6b7ceb6c417acebe5e62861d44dd",
       "mode": "0644"
     },
     "CHANGELOG.txt": {
-      "sha256": "403a2e5355b6a8e956612795a81392d92ac81b513383ea492664b09a09c6d9e2",
+      "sha256": "3c4889fe8c22babed82fa9606ce0487072d75c0dbbc593304a0e0c346b4285ae",
       "mode": "0644"
     },
     "Cargo.lock": {
@@ -70,7 +70,7 @@
       "mode": "0644"
     },
     "descriptions/installation.md": {
-      "sha256": "35898701a67f9f9959958e0197f0baba6fa9e697f4eba6b4be8beb2a302afa9a",
+      "sha256": "6a14e16f2c949b67201e39c95338d40a880504aaa3f40ae0dc5b137f86fb56dd",
       "mode": "0644"
     },
     "descriptions/oberflaeche.md": {
@@ -86,7 +86,7 @@
       "mode": "0644"
     },
     "install.sh": {
-      "sha256": "716c9c7c1b2bdcf0f8997ff50153cd60d8bb366905aaac8293cbaa9bccb20029",
+      "sha256": "0f9f83685fd5394c099e704568438cab9cdd4acf40f5ab76420ed65d7eea0344",
       "mode": "0755"
     },
     "integration/ansible/strategy/mjh_linear.py": {
@@ -134,7 +134,7 @@
       "mode": "0644"
     },
     "tests/installer.py": {
-      "sha256": "d9a5c894a7f26cc276f05001fb77928c6daef31b96ef123736a166e41dcb34c2",
+      "sha256": "67cc33b77e7c8f884a188c545d9bfdfe1cd715d10680d20d14a3da6a1150757c",
       "mode": "0644"
     },
     "tests/integration.py": {

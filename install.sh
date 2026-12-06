@@ -4,9 +4,109 @@ set -euo pipefail
 umask 022
 
 readonly repository=https://github.com/v4z00/Ansible-TUI.git
+readonly trust_directory=/etc/ansible-controller/release-trust
+readonly trust_owner=0
 readonly version_pattern='v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
 
 die() { printf 'Ansible TUI: %s\n' "$*" >&2; exit 1; }
+
+verify_release() {
+    python3 -I -B - "$@" <<'PYTHON'
+import json
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+
+
+checkout, tag, oid, origin, directory, owner = sys.argv[1:]
+trust = Path(directory)
+git = ["git", "-C", checkout]
+version_pattern = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+
+
+def trusted(path, directory=False):
+    info = path.lstat()
+    correct_kind = stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+    if not correct_kind or info.st_uid != int(owner) or info.st_mode & 0o022:
+        raise ValueError(f"unsafe trust path: {path.name}")
+
+
+def unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate key in release metadata")
+    return result
+
+
+def version(value):
+    match = version_pattern.fullmatch(value) if len(value) < 70 else None
+    if match is None:
+        raise ValueError("invalid version")
+    return tuple(map(int, match.groups()))
+
+
+def read_git(*args):
+    return subprocess.check_output([*git, *args])
+
+
+try:
+    trusted(trust.parent, directory=True)
+    trusted(trust, directory=True)
+    policy_file = trust / "policy.json"
+    trusted(policy_file)
+    with policy_file.open("rb") as stream:
+        policy = json.loads(stream.read(256 * 1024 + 1), object_pairs_hook=unique)
+    if policy_file.stat().st_size > 256 * 1024 or policy["schema"] != 1 or type(policy["generation"]) is not int or policy["generation"] < 1:
+        raise ValueError("invalid release policy")
+    module = policy["modules"]["TUI"]
+    if module["url"].removesuffix(".git").casefold() != origin.removesuffix(".git").casefold():
+        raise ValueError("unexpected TUI origin in policy")
+    rule = module["stable"]
+    if version(tag) < version(rule["minimum"]):
+        raise ValueError("release falls below the policy minimum")
+    paths = {}
+    for key in ("allowed_signers", "revoked"):
+        name = rule[key]
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,100}", name):
+            raise ValueError("invalid trust path")
+        paths[key] = trust / name
+        trusted(paths[key])
+    if not paths["allowed_signers"].stat().st_size:
+        raise ValueError("empty allowed signers")
+    if read_git("cat-file", "-t", oid).strip() != b"tag":
+        raise ValueError("unsigned lightweight tag")
+    if int(read_git("cat-file", "-s", oid)) > 16 * 1024:
+        raise ValueError("oversized release tag")
+    raw = read_git("cat-file", "tag", oid)
+    header, separator, body = raw.partition(b"\n\n")
+    message, signature, _armor = body.partition(b"-----BEGIN SSH SIGNATURE-----\n")
+    fields = header.splitlines()
+    if not separator or len(fields) != 4 or fields[1:3] != [b"type commit", b"tag " + tag.encode("ascii")]:
+        raise ValueError("unexpected release tag binding")
+    if not signature or not message.endswith(b"\n"):
+        raise ValueError("missing SSH signature")
+    commit = fields[0].removeprefix(b"object ")
+    if fields[0] != b"object " + commit or not re.fullmatch(rb"[a-f0-9]{40}", commit) or not fields[3].startswith(b"tagger "):
+        raise ValueError("unexpected release target")
+    expected = {"schema": "ansible-controller-release-v1", "module": "TUI", "origin": origin, "channel": "stable", "tag": tag}
+    if json.loads(message, object_pairs_hook=unique) != expected:
+        raise ValueError("unexpected signed release metadata")
+    options = [
+        "-c", "gpg.format=ssh", "-c", "gpg.minTrustLevel=fully",
+        "-c", "gpg.ssh.program=/usr/bin/ssh-keygen",
+        "-c", "gpg.openpgp.program=/bin/false", "-c", "gpg.x509.program=/bin/false",
+        "-c", f"gpg.ssh.allowedSignersFile={paths['allowed_signers']}",
+        "-c", f"gpg.ssh.revocationFile={paths['revoked']}" if paths["revoked"].stat().st_size else "gpg.ssh.revocationFile=",
+    ]
+    subprocess.run([*git, *options, "verify-tag", oid], stdout=subprocess.DEVNULL, check=True)
+    print(commit.decode("ascii"))
+except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.CalledProcessError) as error:
+    print(f"TUI release verification / TUI-Releaseprüfung: {error}", file=sys.stderr)
+    sys.exit(1)
+PYTHON
+}
 
 usage() {
     cat <<'HELP'
@@ -85,7 +185,7 @@ if [[ -n "$requested" && ! "$requested" =~ ^$version_pattern$ ]]; then
 fi
 [[ -z "$inventory" || -n "$project" ]] || die "--inventory braucht --project."
 command -v git >/dev/null || die "Git ist erforderlich."
-export GIT_TERMINAL_PROMPT=0
+export GIT_TERMINAL_PROMPT=0 GIT_NO_REPLACE_OBJECTS=1
 
 # Use exact tag refs. --refs excludes peeled ^{} records of annotated tags.
 refs=$(git ls-remote --refs --tags "$repository") || die "GitHub-Tags konnten nicht gelesen werden."
@@ -93,7 +193,7 @@ tag=
 tag_object=
 while IFS=$'\t' read -r object ref; do
     candidate=${ref#refs/tags/}
-    [[ "$candidate" =~ ^$version_pattern$ && "$object" =~ ^[0-9a-f]{40}$ ]] || continue
+    [[ "$candidate" =~ ^$version_pattern$ && ${#candidate} -lt 70 && "$object" =~ ^[0-9a-f]{40}$ ]] || continue
     if [[ -n "$requested" ]]; then
         [[ "$requested" == "$candidate" ]] || continue
     elif [[ -n "$tag" && "$(printf '%s\n' "$tag" "$candidate" | LC_ALL=C sort -V | tail -n 1)" == "$tag" ]]; then
@@ -124,6 +224,21 @@ read_installed
 if [[ -n "$installed" && "$installed" == "$tag" && "$(cat "$current/tag-object")" != "$tag_object" ]]; then
     die "Der GitHub-Tag $tag wurde seit der Installation verändert."
 fi
+if [[ -n "$installed" && "$(printf '%s\n' "$installed" "$tag" | LC_ALL=C sort -V | tail -n 1)" != "$tag" ]]; then
+    die "Installiert ist bereits $installed. Ein Downgrade auf $tag wird nicht durchgeführt."
+fi
+
+command -v python3 >/dev/null || die "Python 3 is required for release verification."
+source_dir=$(mktemp -d)
+trap 'rm -rf -- "$source_dir"' EXIT
+git init -q "$source_dir"
+ref="refs/tags/$tag"
+git -C "$source_dir" fetch -q --depth=1 --no-tags "$repository" "$ref:$ref"
+[[ "$(git -C "$source_dir" rev-parse "$ref")" == "$tag_object" ]] ||
+    die "Der GitHub-Tag $tag wurde während des Abrufs verändert."
+commit=$(verify_release "$source_dir" "$tag" "$tag_object" "$repository" "$trust_directory" "$trust_owner") ||
+    die "Release verification failed / Releaseprüfung fehlgeschlagen: $tag."
+
 printf 'Installiert: %s\nGitHub:      %s\n' "${installed:-—}" "$tag"
 if [[ "$check" == yes ]]; then exit 0; fi
 
@@ -162,7 +277,7 @@ cleanup() {
         if [[ "$created_command" == yes ]]; then rm -f -- "$command_path"; fi
         if [[ "$created_setup" == yes ]]; then rm -f -- "$setup_path"; fi
     fi
-    rm -rf -- "$work"
+    rm -rf -- "$work" "$source_dir"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -170,7 +285,8 @@ trap 'exit 143' TERM
 
 if [[ -e "$release" || -L "$release" ]]; then
     [[ ! -L "$release" && -x "$release/ansible-tui" && -x "$release/install.sh" &&
-        -f "$release/tag-object" && "$(cat "$release/tag-object")" == "$tag_object" ]] ||
+        -f "$release/tag-object" && "$(cat "$release/tag-object")" == "$tag_object" &&
+        -f "$release/source-commit" && "$(cat "$release/source-commit")" == "$commit" ]] ||
         die "Vorhandener Release-Ordner passt nicht zum GitHub-Tag $tag."
     binary="$release/ansible-tui"
 else
@@ -179,13 +295,6 @@ else
     command -v cc >/dev/null || die "Ein C-Compiler ist erforderlich (Debian: build-essential)."
 
     printf 'Lade und baue %s ...\n' "$tag"
-    source_dir="$work/source"
-    git init -q "$source_dir"
-    ref="refs/tags/$tag"
-    git -C "$source_dir" fetch -q --depth=1 --no-tags "$repository" "$ref:$ref"
-    [[ "$(git -C "$source_dir" rev-parse "$ref")" == "$tag_object" ]] ||
-        die "Der GitHub-Tag wurde während des Abrufs verändert. Bitte erneut starten."
-    commit=$(git -C "$source_dir" rev-parse "$ref^{commit}")
     git -C "$source_dir" checkout -q --detach "$commit"
     [[ -f "$source_dir/install.sh" ]] || die "Im Release fehlt der Installer."
 

@@ -1,3 +1,6 @@
+s0.3.3 – 2026-12-06
+Installer und Updater prüfen SSH-signierte TUI-Release-Tags vor Checkout und Build. Vor dem Update die TUI-Release-Richtlinie bereitstellen.
+
 0.3.2 – 02.12.2026
 Reine Markdown-Anleitungen sind im Controller-Katalog lesbar. Leere Listen
 in älteren Übersetzungsfeldern werden akzeptiert. Ungültige strukturierte

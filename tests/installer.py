@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Exercise Linux setup against local Git tags with real Cargo builds."""
+
+import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 
 
 REPOSITORY = "https://github.com/v4z00/Ansible-TUI.git"
 INSTALLER = Path(__file__).resolve().parents[1] / "install.sh"
-PROGRAM = r'''
+PROGRAM = r"""
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.last().map(String::as_str) {
@@ -29,13 +30,18 @@ fn main() {
         }
     }
 }
-'''
+"""
 
 
 def run(*args, cwd=None, env=None, success=True):
     result = subprocess.run(
-        args, cwd=cwd, env=env, text=True, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, timeout=90,
+        args,
+        cwd=cwd,
+        env=env,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=90,
     )
     if (result.returncode == 0) != success:
         raise AssertionError(f"{args[0]} returned {result.returncode}\n{result.stdout}")
@@ -48,7 +54,40 @@ def test_installer():
         remote = root / "remote"
         remote.mkdir()
         (remote / "src").mkdir()
-        shutil.copy2(INSTALLER, remote / "install.sh")
+        trust = root / "release-trust"
+        trust.mkdir()
+        installer = root / "install.sh"
+        local_install = (
+            INSTALLER.read_text()
+            .replace("/etc/ansible-controller/release-trust", str(trust))
+            .replace("readonly trust_owner=0", f"readonly trust_owner={os.getuid()}")
+        )
+        installer.write_text(local_install)
+        (remote / "install.sh").write_text(local_install)
+        signer, foreign = root / "signer", root / "foreign"
+        for key in (signer, foreign):
+            run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key))
+        allowed = trust / "tui.allowed"
+        allowed.write_text(
+            'fixture namespaces="git" ' + signer.with_suffix(".pub").read_text()
+        )
+        revoked = trust / "tui.revoked"
+        revoked.touch()
+        policy = trust / "policy.json"
+        rule = {
+            "allowed_signers": allowed.name,
+            "revoked": revoked.name,
+            "minimum": "v0.2.9",
+        }
+        policy.write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "generation": 1,
+                    "modules": {"TUI": {"url": REPOSITORY, "stable": rule}},
+                }
+            )
+        )
         run("git", "init", "-q", cwd=remote)
 
         env = {
@@ -60,7 +99,7 @@ def test_installer():
             "XDG_CONFIG_HOME": str(root / "xdg config"),
         }
 
-        def tag(tag_name, *, broken=False, annotated=False):
+        def tag(tag_name, *, broken=False, key=signer, module="TUI"):
             version = tag_name[1:].split("-", 1)[0]
             (remote / "Cargo.toml").write_text(
                 f'[package]\nname = "ansible-tui"\nversion = "{version}"\nedition = "2021"\n'
@@ -68,14 +107,42 @@ def test_installer():
             (remote / "src/main.rs").write_text("broken build" if broken else PROGRAM)
             run("cargo", "generate-lockfile", "--offline", cwd=remote)
             run("git", "add", ".", cwd=remote)
-            git = ("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid")
+            git = (
+                "git",
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+            )
             run(*git, "commit", "-qm", tag_name, "--allow-empty", cwd=remote)
-            if annotated:
+            if key is None:
                 run(*git, "tag", "-a", tag_name, "-m", tag_name, cwd=remote)
             else:
-                run("git", "tag", tag_name, cwd=remote)
+                metadata = json.dumps(
+                    {
+                        "schema": "ansible-controller-release-v1",
+                        "module": module,
+                        "origin": REPOSITORY,
+                        "channel": "stable",
+                        "tag": tag_name,
+                    }
+                )
+                run(
+                    *git,
+                    "-c",
+                    "gpg.format=ssh",
+                    "-c",
+                    f"user.signingkey={key}",
+                    "tag",
+                    "-s",
+                    tag_name,
+                    "-m",
+                    metadata,
+                    cwd=remote,
+                )
 
-        tag("v0.2.9", annotated=True)
+        tag("v0.2.8")
+        tag("v0.2.9")
         prefix = root / "custom prefix"
         commands = root / "custom commands"
         project = root / "test project"
@@ -85,10 +152,13 @@ def test_installer():
         launcher = commands / "ansible-tui"
         updater = commands / "ansible-tui-setup"
         settings = ("--prefix", str(prefix), "--bin-dir", str(commands))
-        setup = ("bash", str(INSTALLER), *settings)
+        setup = ("bash", str(installer), *settings)
 
         assert "v0.2.9" in run(*setup, "--check", env=env)
         assert not prefix.exists()
+        assert "policy minimum" in run(
+            *setup, "--version", "v0.2.8", "--check", env=env, success=False
+        )
         initial = ("--project", str(project), "--inventory", "inventory.yml")
         commands.mkdir()
         launcher.write_text("foreign command\n")
@@ -108,16 +178,37 @@ def test_installer():
         assert config.read_text() == "original configuration\n"
         assert (prefix / "releases/v0.2.9/ansible-tui").is_file()
         assert "Lade und baue" not in run(str(updater), env=env)
-        assert "Downgrade" in run(str(updater), "--version", "v0.2.9", env=env, success=False)
+        assert "Downgrade" in run(
+            str(updater), "--version", "v0.2.9", env=env, success=False
+        )
 
         tag("v0.2.11", broken=True)
         run(str(updater), env=env, success=False)
         assert run(str(launcher), "--version").strip() == "ansible-tui 0.2.10"
         assert config.read_text() == "original configuration\n"
+        for version, key, module, message in (
+            ("v0.2.12", None, "TUI", "missing SSH signature"),
+            ("v0.2.13", foreign, "TUI", "Release verification failed"),
+            ("v0.2.14", signer, "Allgm", "unexpected signed release metadata"),
+        ):
+            tag(version, key=key, module=module)
+            output = run(str(updater), "--version", version, env=env, success=False)
+            assert message in output and "Lade und baue" not in output
+            assert not (prefix / "releases" / version).exists()
+        revoked.write_text(signer.with_suffix(".pub").read_text())
+        output = run(
+            str(updater), "--version", "v0.2.10", "--check", env=env, success=False
+        )
+        assert "Release verification failed" in output
+        revoked.write_text("")
         run("git", "tag", "-f", "v0.2.10", cwd=remote)
-        assert "verändert" in run(str(updater), "--version", "v0.2.10", "--check", env=env, success=False)
-        print("PASS: Erstinstallation, Tags, Update, Wiederholung, Fremdbefehl, "
-              "Versionsschutz und fehlgeschlagener Build")
+        assert "verändert" in run(
+            str(updater), "--version", "v0.2.10", "--check", env=env, success=False
+        )
+        print(
+            "PASS: Erstinstallation, Tags, Update, Wiederholung, Fremdbefehl, "
+            "Versionsschutz, fremde und gesperrte Schlüssel, unsignierte Tags, unpassende Metadaten und fehlgeschlagener Build"
+        )
 
 
 if __name__ == "__main__":

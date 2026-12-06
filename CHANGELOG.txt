@@ -1,3 +1,6 @@
+s0.3.3 – 2026-12-06
+The installer and updater verify SSH-signed TUI release tags before checkout or build. Provision the TUI release policy before updating.
+
 Ansible TUI changelog · German release notes in CHANGELOG.de.txt
 
 s0.3.2 – 2026-12-04
