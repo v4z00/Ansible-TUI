@@ -7,18 +7,126 @@ use crate::{
 };
 use anyhow::{bail, Context, Result};
 use fs2::FileExt;
+use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     fs::{self, OpenOptions},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
-    path::PathBuf,
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    path::{Component, Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
     time::{Duration, Instant},
 };
+
+const ACTIVE_JOBS: &str = "SELECT id, state, pane, label, kind, created FROM jobs
+    WHERE state IN ('starting','running','unknown')";
+
+fn active_job_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
+    Ok(json!({
+        "id":row.get::<_, String>(0)?,
+        "state":row.get::<_, String>(1)?,
+        "pane":row.get::<_, Option<String>>(2)?,
+        "label":row.get::<_, String>(3)?,
+        "kind":row.get::<_, String>(4)?,
+        "created":row.get::<_, String>(5)?,
+        "ended":null, "code":null, "acknowledged_at":null,
+    }))
+}
+
+fn active_jobs(db: &Db) -> Result<Vec<Value>> {
+    let mut statement = db.0.prepare(ACTIVE_JOBS)?;
+    let rows = statement.query_map([], active_job_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn find_active_job(db: &Db, id: &str) -> Result<Option<Value>> {
+    Ok(db
+        .0
+        .query_row(&format!("{ACTIVE_JOBS} AND id=?1"), [id], active_job_row)
+        .optional()?)
+}
+
+fn load_spec(path: &Path) -> Result<Option<JobSpec>> {
+    runtime::read_job_file(path)?
+        .map(|text| serde_json::from_str(&text).context("Auftragsdatei unlesbar"))
+        .transpose()
+}
+
+fn job_result(path: &Path) -> Result<Option<i32>> {
+    Ok(runtime::read_job_file(&path.with_extension("result"))?.and_then(|text| text.parse().ok()))
+}
+
+fn handoff_expired(path: &Path) -> Result<bool> {
+    Ok(fs::metadata(path.with_extension("execution.lock"))?
+        .modified()?
+        .elapsed()?
+        >= Duration::from_secs(15))
+}
+
+fn resources_conflict(held: &[String], requested: &[String]) -> bool {
+    held.iter().any(|a| {
+        requested
+            .iter()
+            .any(|b| a == "project" || b == "project" || a == b)
+    })
+}
+
+fn control_limit(args: &[String]) -> Result<Option<&str>> {
+    let mut limit = None;
+    let mut scoped = false;
+    let mut rest = args.iter().map(String::as_str);
+    while let Some(arg) = rest.next() {
+        let (value, split) = match arg {
+            "--" => return Ok(None),
+            "--limit" | "-l" => {
+                let value = rest.next().context("Limitwert fehlt")?;
+                (value, true)
+            }
+            _ => match arg.strip_prefix("--limit=").or_else(|| {
+                arg.strip_prefix("-l")
+                    .map(|value| value.strip_prefix('=').unwrap_or(value))
+            }) {
+                Some(value) => (value, false),
+                None => continue,
+            },
+        };
+        anyhow::ensure!(
+            !value.is_empty() && !value.starts_with('-'),
+            "Ungueltiger Limitwert"
+        );
+        anyhow::ensure!(
+            limit.replace(value).is_none(),
+            "Mehrere Limits sind nicht erlaubt"
+        );
+        // Only the established split spellings justify a host-only lock.
+        // A controller may not honor an attached spelling.
+        scoped = split;
+    }
+    Ok(limit.filter(|_| scoped))
+}
+
+fn compose_path(root: &Path, file: &str) -> Result<(String, PathBuf)> {
+    let mut parts = Path::new(file).components();
+    let Some(Component::Normal(host)) = parts.next() else {
+        bail!("Hostpfad fehlt");
+    };
+    let host = host.to_str().context("Hostpfad")?;
+    runtime::valid_object(host)?;
+    anyhow::ensure!(
+        parts.clone().next().is_some() && parts.all(|part| matches!(part, Component::Normal(_))),
+        "Ungueltiger Composepfad"
+    );
+    let base = root.canonicalize()?;
+    let path = base.join(file).canonicalize()?;
+    anyhow::ensure!(
+        path.starts_with(base.join(host)) && path.is_file(),
+        "Datei ausserhalb Composequelle des Hosts"
+    );
+    Ok((host.to_string(), path))
+}
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
@@ -36,7 +144,6 @@ pub struct State {
     pub db: Arc<Mutex<Db>>,
     pub hosts: Mutex<Vec<Host>>,
     pub groups: Mutex<Vec<String>>,
-    pub locks: Mutex<HashMap<String, Vec<String>>>,
     pub gate: tokio::sync::Mutex<()>,
     pub errors: Mutex<Vec<String>>,
     docker_cache: Mutex<HashMap<String, DockerSnapshot>>,
@@ -49,6 +156,26 @@ pub struct State {
     preferences: Mutex<Preferences>,
 }
 impl State {
+    fn new(cfg: Config, config_path: PathBuf, db: Db, preferences: Preferences) -> Self {
+        Self {
+            cfg,
+            config_path,
+            db: Arc::new(Mutex::new(db)),
+            hosts: Mutex::new(vec![]),
+            groups: Mutex::new(vec![]),
+            gate: tokio::sync::Mutex::new(()),
+            errors: Mutex::new(vec![]),
+            docker_cache: Mutex::new(HashMap::new()),
+            docker_gate: Arc::new(Semaphore::new(16)),
+            inventory_loaded: AtomicBool::new(false),
+            discovering: AtomicBool::new(false),
+            inventory_epoch: AtomicU64::new(0),
+            inventory_error: Mutex::new(None),
+            inventory_gate: tokio::sync::Mutex::new(()),
+            preferences: Mutex::new(preferences),
+        }
+    }
+
     async fn load_inventory(&self) -> Result<Value> {
         self.load_inventory_at(self.inventory_epoch.load(Ordering::SeqCst))
             .await
@@ -202,103 +329,163 @@ impl State {
         *self.errors.lock().unwrap() = errors.clone();
         Ok(json!({"entries":count,"errors":errors}))
     }
+    fn job_path(&self, id: &str) -> PathBuf {
+        self.cfg.state.join("jobs").join(format!("{id}.json"))
+    }
+
+    async fn complete_job(
+        &self,
+        id: String,
+        state: &'static str,
+        code: Option<i32>,
+        action: &'static str,
+        detail: String,
+    ) -> Result<()> {
+        self.database(move |db| {
+            let tx = db.0.unchecked_transaction()?;
+            if find_active_job(db, &id)?.is_some() {
+                db.set_job(&id, state, None, code)?;
+                db.event(Some(&id), action, &detail)?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn complete_recovery(&self, id: String, marker: &str) -> Result<()> {
+        let (action, detail) = match marker {
+            "handoff" => ("job.handoff.expired", "Vordergrundauftrag nicht uebernommen"),
+            "unstarted" => ("job.recovered", "Explizit bestaetigt; Ausfuehrung nicht begonnen"),
+            "group-gone" => (
+                "job.recovered",
+                "Explizit bestaetigt; lokale Prozessgruppe nicht mehr vorhanden; Ergebnis unbekannt",
+            ),
+            _ => bail!("Ungueltige Wiederherstellungsmarkierung"),
+        };
+        // A previous attempt can have published the marker and failed
+        // before syncing the directory or recording the database transition.
+        runtime::sync_job_directory(&self.job_path(&id))?;
+        self.complete_job(id, "interrupted", None, action, detail.into())
+            .await
+    }
+
+    async fn record_recovery(&self, id: String, path: &Path, marker: &str) -> Result<()> {
+        // The caller holds the execution lease. Persist the fence before
+        // freeing resources; the monitor can finish the audit after a crash.
+        runtime::write_job_file(path, "recovered", marker)?;
+        self.complete_recovery(id, marker).await
+    }
+
+    async fn recover(&self, id: String) -> Result<Value> {
+        let _guard = self.gate.lock().await;
+        let lookup = id.clone();
+        self.database(move |db| find_active_job(db, &lookup))
+            .await?
+            .context("Kein aktiver Auftrag mit dieser ID")?;
+        let path = self.job_path(&id);
+        let spec = load_spec(&path)?.context("Auftragsdatei fehlt")?;
+        anyhow::ensure!(
+            spec.resources.is_some(),
+            "Aelterer Auftrag ohne verifizierbare Ausfuehrungssperre"
+        );
+        let _lease =
+            runtime::try_job_lease(&path, true)?.context("Auftrag wird noch ausgefuehrt")?;
+        anyhow::ensure!(handoff_expired(&path)?, "Auftrag noch in der Startfrist");
+        anyhow::ensure!(
+            job_result(&path)?.is_none(),
+            "Auftrag hat bereits ein Ergebnis"
+        );
+        if let Some(marker) = runtime::read_job_file(&path.with_extension("recovered"))? {
+            self.complete_recovery(id, &marker).await?;
+        } else {
+            let marker = match runtime::read_job_file(&path.with_extension("started"))? {
+                Some(group) => {
+                    anyhow::ensure!(
+                        runtime::job_group_is_gone(&group)?,
+                        "Lokale Prozessgruppe noch vorhanden"
+                    );
+                    "group-gone"
+                }
+                None => "unstarted",
+            };
+            self.record_recovery(id, &path, marker).await?;
+        }
+        Ok(
+            json!({"maintenance":true,"message":"Auftrag als unterbrochen abgeschlossen; Sperren freigegeben."}),
+        )
+    }
+
     async fn reconcile(&self) -> Result<()> {
-        let jobs = self.database(|db| db.jobs()).await?;
-        for j in jobs {
-            if !["running", "starting", "unknown"].contains(&j["state"].as_str().unwrap_or("")) {
-                continue;
-            }
-            let id = j["id"].as_str().unwrap().to_string();
-            let result = self.cfg.state.join("jobs").join(format!("{id}.result"));
-            if let Ok(text) = fs::read_to_string(result) {
-                if let Ok(code) = text.parse::<i32>() {
-                    let copy = id.clone();
-                    self.database(move |db| {
-                        db.set_job(
-                            &copy,
-                            if code == 0 { "finished" } else { "failed" },
-                            None,
-                            Some(code),
-                        )?;
-                        db.event(Some(&copy), "job.end", &format!("Exit {code}"))
-                    })
-                    .await?;
-                    self.locks.lock().unwrap().remove(&id);
-                    continue;
+        let jobs = self.database(|db| active_jobs(db)).await?;
+        for job in jobs {
+            let id = job["id"].as_str().unwrap().to_string();
+            let _guard = self.gate.lock().await;
+            let lookup = id.clone();
+            // Re-read under the same gate as launch and recovery.
+            if let Some(job) = self
+                .database(move |db| find_active_job(db, &lookup))
+                .await?
+            {
+                if let Err(error) = self.reconcile_job(id, job).await {
+                    eprintln!("Jobabgleich: {error}");
                 }
             }
-            let spec = self.cfg.state.join("jobs").join(format!("{id}.json"));
-            let direct = spec.with_extension("direct.lock");
-            if direct.exists() {
-                // Allow a short handoff from socket response to foreground
-                // child. Afterwards only a held lease counts as a live job.
-                let expired = fs::metadata(&direct)
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .and_then(|t| t.elapsed().ok())
-                    .is_some_and(|age| age >= Duration::from_secs(15));
-                if expired {
-                    let lease = runtime::direct_lock(&spec)?;
-                    if lease.try_lock_exclusive().is_ok() && !spec.with_extension("result").exists()
+        }
+        Ok(())
+    }
+
+    async fn reconcile_job(&self, id: String, job: Value) -> Result<()> {
+        let path = self.job_path(&id);
+        if let Some(code) = job_result(&path)? {
+            let state = if code == 0 { "finished" } else { "failed" };
+            return self
+                .complete_job(id, state, Some(code), "job.end", format!("Exit {code}"))
+                .await;
+        }
+        if let Some(marker) = runtime::read_job_file(&path.with_extension("recovered"))? {
+            return self.complete_recovery(id, &marker).await;
+        }
+        let spec = load_spec(&path)?;
+        let direct = spec.as_ref().is_some_and(|spec| spec.direct);
+        let guarded = spec.as_ref().is_some_and(|spec| spec.resources.is_some());
+        let mut pane = None;
+        let state = if guarded {
+            match runtime::try_job_lease(&path, true)? {
+                None => {
+                    if !direct && job["pane"].is_null() {
+                        pane = runtime::find_job_pane(&self.cfg, &id).await;
+                    }
+                    "running"
+                }
+                Some(_lease) if handoff_expired(&path)? => {
+                    if direct
+                        && runtime::read_job_file(&path.with_extension("started"))?.is_none()
+                        && runtime::read_job_file(&path.with_extension("result"))?.is_none()
                     {
-                        runtime::write_result(&spec, 130)?;
+                        return self.record_recovery(id, &path, "handoff").await;
                     }
+                    "unknown"
                 }
-                continue;
+                Some(_) => "starting",
             }
-            if let Some(pane) = j["pane"].as_str() {
-                match runtime::job_terminal(&self.cfg, pane, &id).await {
-                    Ok((true, code)) => {
-                        let code = code.unwrap_or(128);
-                        let copy = id.clone();
-                        self.database(move |db| db.set_job(&copy, "failed", None, Some(code)))
-                            .await?;
-                        self.locks.lock().unwrap().remove(&id);
-                    }
-                    Ok((false, _)) if j["state"] != "running" => {
-                        let copy = id.clone();
-                        self.database(move |db| db.set_job(&copy, "running", None, None))
-                            .await?;
-                    }
-                    Err(_) => {
-                        let copy = id.clone();
-                        self.database(move |db| db.set_job(&copy, "unknown", None, None))
-                            .await?;
-                    }
-                    _ => (),
-                }
+        } else if direct {
+            if runtime::try_job_lease(&path, false)?.is_none() {
+                "running"
             } else {
-                let mut c = runtime::tmux(&self.cfg);
-                c.args([
-                    "list-panes",
-                    "-s",
-                    "-t",
-                    "=ansible-tui",
-                    "-F",
-                    "#{pane_id}|#{window_name}",
-                ]);
-                let found = runtime::output(c, 3).await.ok().and_then(|text| {
-                    text.lines().find_map(|line| {
-                        line.split_once('|')
-                            .filter(|(_, name)| name.ends_with(&format!("[{id}]")))
-                            .map(|(pane, _)| pane.to_string())
-                    })
-                });
-                let copy = id.clone();
-                self.database(move |db| {
-                    db.set_job(
-                        &copy,
-                        if found.is_some() {
-                            "running"
-                        } else {
-                            "unknown"
-                        },
-                        found.as_deref(),
-                        None,
-                    )
-                })
-                .await?;
+                "unknown"
             }
+        } else {
+            pane = runtime::find_job_pane(&self.cfg, &id).await;
+            if pane.is_some() {
+                "running"
+            } else {
+                "unknown"
+            }
+        };
+        if job["state"] != state || pane.as_deref().is_some_and(|p| job["pane"] != p) {
+            self.database(move |db| db.set_job(&id, state, pane.as_deref(), None))
+                .await?;
         }
         Ok(())
     }
@@ -311,27 +498,34 @@ impl State {
         terminal: bool,
     ) -> Result<Value> {
         let _guard = self.gate.lock().await;
-        let jobs = self.database(|db| db.jobs()).await?;
-        if jobs
-            .iter()
-            .filter(|j| {
-                ["running", "starting", "unknown"].contains(&j["state"].as_str().unwrap_or(""))
-            })
-            .count()
-            >= self.cfg.max_running
-        {
+        self.launch_locked(label, kind, argv, resources, terminal, None)
+            .await
+    }
+
+    async fn launch_locked(
+        &self,
+        label: String,
+        kind: &str,
+        argv: Vec<String>,
+        resources: Vec<String>,
+        terminal: bool,
+        compose_source: Option<&Path>,
+    ) -> Result<Value> {
+        let jobs = self.database(|db| active_jobs(db)).await?;
+        if jobs.len() >= self.cfg.max_running {
             bail!("Parallelitaetsgrenze erreicht")
         }
-        if !resources.is_empty()
-            && self.locks.lock().unwrap().values().any(|v| {
-                v.iter().any(|a| {
-                    resources
-                        .iter()
-                        .any(|b| a == "project" || b == "project" || a == b)
-                })
-            })
-        {
-            bail!("Zielressource bereits belegt; laufenden Auftrag pruefen")
+        if !resources.is_empty() {
+            for job in jobs {
+                let path = self.job_path(job["id"].as_str().unwrap());
+                let reserved = load_spec(&path)
+                    .ok()
+                    .flatten()
+                    .and_then(|job| job.resources);
+                if reserved.is_none_or(|reserved| resources_conflict(&reserved, &resources)) {
+                    bail!("Zielressource bereits belegt; laufenden Auftrag pruefen")
+                }
+            }
         }
         let direct = !self.preferences.lock().unwrap().tmux_enabled;
         anyhow::ensure!(
@@ -346,12 +540,22 @@ impl State {
             chrono::Utc::now().timestamp_micros(),
             std::process::id()
         );
-        let path = self.cfg.state.join("jobs").join(format!("{id}.json"));
+        let path = self.job_path(&id);
+        if let Some(source) = compose_source {
+            let backup = path.with_file_name(format!("compose-{id}.before"));
+            let mut backup = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(backup)?;
+            std::io::copy(&mut fs::File::open(source)?, &mut backup)?;
+        }
         let spec = JobSpec {
             id: id.clone(),
             cwd: self.cfg.project.clone(),
             argv,
             direct,
+            resources: Some(resources),
         };
         let mut file = OpenOptions::new()
             .write(true)
@@ -359,26 +563,24 @@ impl State {
             .mode(0o600)
             .open(&path)?;
         std::io::Write::write_all(&mut file, &serde_json::to_vec(&spec)?)?;
-        if direct {
-            runtime::direct_lock(&path)?;
-        }
+        file.sync_all()?;
+        runtime::create_job_lease(&path)?;
         let ident = id.clone();
         let lab = label.clone();
         let kind = kind.to_string();
         self.database(move |db| {
+            let tx = db.0.unchecked_transaction()?;
             db.add_job(&ident, &lab, &kind)?;
             db.event(
                 Some(&ident),
                 "job.requested",
                 "Auftrag im lokalen Betriebskontext",
-            )
+            )?;
+            tx.commit()?;
+            Ok(())
         })
         .await?;
-        self.locks.lock().unwrap().insert(id.clone(), resources);
         if direct {
-            let copy = id.clone();
-            self.database(move |db| db.set_job(&copy, "running", None, None))
-                .await?;
             return Ok(json!({"id":id,"direct_path":path}));
         }
         let exe = std::env::current_exe()?.display().to_string();
@@ -468,7 +670,17 @@ impl State {
             }
             "catalog.refresh" => self.refresh().await,
             "jobs.list" => {
-                let mut jobs = self.database(|db| db.jobs()).await?;
+                let mut jobs = self
+                    .database(|db| {
+                        let mut jobs = db.jobs()?;
+                        for active in active_jobs(db)? {
+                            if !jobs.iter().any(|job| job["id"] == active["id"]) {
+                                jobs.push(active);
+                            }
+                        }
+                        Ok(jobs)
+                    })
+                    .await?;
                 let prefs = self.preferences.lock().unwrap().clone();
                 let auto_focus =
                     prefs.docker_enabled && prefs.tmux_enabled && prefs.docker_auto_focus;
@@ -514,6 +726,11 @@ impl State {
                 Ok(
                     json!({"maintenance":true,"message":"Verlauf geleert. Auftraege und Ergebnisse erhalten."}),
                 )
+            }
+            "job.recover" => {
+                let id = r["id"].as_str().context("Job fehlt")?.to_string();
+                anyhow::ensure!(r["confirm"] == id, "Job-ID zur Bestaetigung erforderlich");
+                self.recover(id).await
             }
             "job.ack" | "job.log.clear" | "job.close" => {
                 let _guard = self.gate.lock().await;
@@ -850,22 +1067,27 @@ impl State {
                     self.cfg.project.join("bin/control").display().to_string(),
                     name.into(),
                 ];
-                argv.extend(args.clone());
                 let mut resources = vec!["project".into()];
-                if let Some(index) = args.iter().position(|s| s == "--limit" || s == "-l") {
-                    if let Some(target) = args.get(index + 1) {
-                        if target
-                            .chars()
-                            .all(|c| c.is_ascii_alphanumeric() || "_.-,".contains(c))
-                        {
-                            let names = target.split(',').collect::<Vec<_>>();
-                            let hosts = self.hosts.lock().unwrap();
-                            if names.iter().all(|n| hosts.iter().any(|h| h.name == *n)) {
-                                resources = names.iter().map(|n| format!("host:{n}")).collect()
-                            }
+                if let Some(target) = control_limit(&args)? {
+                    if target
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "_.-,".contains(c))
+                    {
+                        let names = target.split(',').collect::<Vec<_>>();
+                        let hosts = self.hosts.lock().unwrap();
+                        let groups = self.groups.lock().unwrap();
+                        if names.iter().all(|n| {
+                            *n != "all"
+                                && !groups.iter().any(|group| group == *n)
+                                && hosts.iter().any(|h| h.name == *n)
+                        }) {
+                            resources = names.iter().map(|n| format!("host:{n}")).collect();
+                            resources.sort_unstable();
+                            resources.dedup();
                         }
                     }
                 }
+                argv.extend(args);
                 self.launch(
                     format!("Ansible {name}"),
                     "control",
@@ -941,10 +1163,11 @@ impl State {
                 let host = host.to_string();
                 tokio::task::spawn_blocking(move || {
                     let base = root.canonicalize()?;
-                    let dir = base.join(host).canonicalize()?;
-                    if !dir.starts_with(&base) {
-                        bail!("Composepfad ausserhalb Quelle")
-                    };
+                    let dir = base.join(host);
+                    anyhow::ensure!(
+                        dir.canonicalize()? == dir,
+                        "Composepfad ausserhalb Hostquelle"
+                    );
                     let mut found = vec![];
                     fn walk(
                         root: &std::path::Path,
@@ -983,33 +1206,22 @@ impl State {
             }
             "compose.edit" => {
                 let file = r["file"].as_str().context("Datei fehlt")?;
-                let path = self.cfg.compose_root.join(file).canonicalize()?;
-                let base = self.cfg.compose_root.canonicalize()?;
-                if !path.starts_with(&base) || !path.is_file() {
-                    bail!("Datei ausserhalb Composequelle")
+                let _guard = self.gate.lock().await;
+                let (host, path) = compose_path(&self.cfg.compose_root, file)?;
+                let _ = self.host(&host)?;
+                let filename = path.to_str().context("Composepfad muss UTF-8 sein")?;
+                let mut resources = vec![format!("host:{host}"), format!("compose:{filename}")];
+                // Hard links can alias another host without changing the path.
+                if path.metadata()?.nlink() > 1 {
+                    resources.push("project".into());
                 }
-                let mut parts = std::path::Path::new(file).components();
-                let host = parts
-                    .next()
-                    .context("Hostpfad fehlt")?
-                    .as_os_str()
-                    .to_str()
-                    .context("Hostpfad")?;
-                let _ = self.host(host)?;
-                let id = chrono::Utc::now().timestamp_micros();
-                let backup = self
-                    .cfg
-                    .state
-                    .join("jobs")
-                    .join(format!("compose-{id}.before"));
-                fs::copy(&path, &backup)?;
-                fs::set_permissions(backup, fs::Permissions::from_mode(0o600))?;
-                self.launch(
+                self.launch_locked(
                     format!("Compose bearbeiten {host}"),
                     "editor",
-                    vec!["nano".into(), path.display().to_string()],
-                    vec![format!("host:{host}")],
+                    vec!["nano".into(), filename.to_string()],
+                    resources,
                     terminal,
+                    Some(&path),
                 )
                 .await
             }
@@ -1061,11 +1273,11 @@ impl State {
                 if r["confirm"] != id {
                     bail!("Job-ID zur Bestaetigung erforderlich")
                 }
-                let jobs = self.database(|db| db.jobs()).await?;
-                let j = jobs
-                    .iter()
-                    .find(|j| j["id"] == id)
-                    .context("Job unbekannt")?;
+                let lookup = id.clone();
+                let j = self
+                    .database(move |db| find_active_job(db, &lookup))
+                    .await?
+                    .context("Kein aktiver Auftrag mit dieser ID")?;
                 let pane = j["pane"].as_str().context("Pane fehlt")?;
                 let (dead, _) = runtime::job_terminal(&self.cfg, pane, &id).await?;
                 anyhow::ensure!(!dead, "Auftragsterminal ist bereits beendet");
@@ -1096,16 +1308,6 @@ pub async fn serve(cfg: Config, config_path: PathBuf) -> Result<()> {
         .open(cfg.state.join("service.lock"))?;
     lock.try_lock_exclusive().context("Dienst laeuft bereits")?;
     let db = Db::open(&cfg.state.join("catalog.sqlite3"))?;
-    // Running jobs survive a coordinator restart. Reserve conservatively until reconciliation.
-    let mut locks = HashMap::new();
-    for j in db.jobs()? {
-        if ["running", "starting", "unknown"].contains(&j["state"].as_str().unwrap_or("")) {
-            locks.insert(
-                j["id"].as_str().unwrap().to_string(),
-                vec!["project".into()],
-            );
-        }
-    }
     let socket = cfg.socket();
     if socket.exists() {
         fs::remove_file(&socket)?;
@@ -1113,24 +1315,7 @@ pub async fn serve(cfg: Config, config_path: PathBuf) -> Result<()> {
     let listener = UnixListener::bind(&socket)?;
     fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
     let preferences = Preferences::load(&cfg)?;
-    let state = Arc::new(State {
-        cfg: cfg.clone(),
-        config_path,
-        db: Arc::new(Mutex::new(db)),
-        hosts: Mutex::new(vec![]),
-        groups: Mutex::new(vec![]),
-        locks: Mutex::new(locks),
-        gate: tokio::sync::Mutex::new(()),
-        errors: Mutex::new(vec![]),
-        docker_cache: Mutex::new(HashMap::new()),
-        docker_gate: Arc::new(Semaphore::new(16)),
-        inventory_loaded: AtomicBool::new(false),
-        discovering: AtomicBool::new(false),
-        inventory_epoch: AtomicU64::new(0),
-        inventory_error: Mutex::new(None),
-        inventory_gate: tokio::sync::Mutex::new(()),
-        preferences: Mutex::new(preferences),
-    });
+    let state = Arc::new(State::new(cfg.clone(), config_path, db, preferences));
     state.refresh().await?;
     let docker_worker = state.clone();
     tokio::spawn(async move {
@@ -1162,7 +1347,16 @@ pub async fn serve(cfg: Config, config_path: PathBuf) -> Result<()> {
             }
             let _guard = monitor.gate.lock().await;
             if monitor.cfg.tmux_socket.exists() {
-                let Ok(jobs) = monitor.database(|db| db.jobs()).await else {
+                let Ok(Some(jobs)) = monitor
+                    .database(|db| {
+                        if active_jobs(db)?.is_empty() {
+                            Ok(Some(db.jobs()?))
+                        } else {
+                            Ok(None)
+                        }
+                    })
+                    .await
+                else {
                     continue;
                 };
                 if let Err(e) = runtime::cleanup_session(&monitor.cfg, &jobs).await {
@@ -1204,4 +1398,224 @@ pub async fn call(cfg: &Config, mut req: Value) -> Result<Value> {
         bail!("{}", v["error"].as_str().unwrap_or("Dienstfehler"))
     }
     Ok(v["data"].clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{os::unix::fs::symlink, time::SystemTime};
+
+    fn state(root: &Path) -> Arc<State> {
+        fs::create_dir(root.join("jobs")).unwrap();
+        let cfg = Config {
+            state: root.into(),
+            project: root.into(),
+            compose_root: root.join("compose"),
+            tmux_enabled: false,
+            ..Config::default()
+        };
+        let preferences = Preferences::from_config(&cfg);
+        Arc::new(State::new(
+            cfg,
+            root.join("config"),
+            Db::open(&root.join("test.db")).unwrap(),
+            preferences,
+        ))
+    }
+
+    fn expired_job(state: &State, id: &str, direct: bool) -> PathBuf {
+        let path = state.job_path(id);
+        let spec = JobSpec {
+            id: id.into(),
+            cwd: state.cfg.project.clone(),
+            argv: vec!["/usr/bin/true".into()],
+            direct,
+            resources: Some(vec!["project".into()]),
+        };
+        fs::write(&path, serde_json::to_vec(&spec).unwrap()).unwrap();
+        runtime::create_job_lease(&path).unwrap();
+        fs::File::open(path.with_extension("execution.lock"))
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(30))
+            .unwrap();
+        state.db.lock().unwrap().add_job(id, id, "test").unwrap();
+        path
+    }
+
+    #[tokio::test]
+    async fn recovery_requires_confirmation_free_lease_and_absent_process_group() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state(temp.path());
+        let path = expired_job(&state, "job", true);
+        let recovery = json!({"method":"job.recover","id":"job","confirm":"job"});
+        assert!(state
+            .request(json!({"method":"job.recover","id":"job"}))
+            .await
+            .is_err());
+        let lease = runtime::try_job_lease(&path, true).unwrap().unwrap();
+        assert!(state.request(recovery.clone()).await.is_err());
+        state.reconcile().await.unwrap();
+        assert!(!path.with_extension("recovered").exists());
+        drop(lease);
+
+        runtime::record_job_group(&path).unwrap();
+        state.reconcile().await.unwrap();
+        assert_eq!(
+            state.db.lock().unwrap().jobs().unwrap()[0]["state"],
+            "unknown"
+        );
+        assert!(state.request(recovery.clone()).await.is_err());
+        assert!(!path.with_extension("recovered").exists());
+
+        runtime::write_job_file(&path, "started", "2147483647").unwrap();
+        assert_eq!(state.request(recovery).await.unwrap()["maintenance"], true);
+        state.reconcile().await.unwrap();
+        assert!(runtime::run_job(&path, &state.cfg).await.is_err());
+        let db = state.db.lock().unwrap();
+        let jobs = db.jobs().unwrap();
+        assert_eq!(jobs[0]["state"], "interrupted");
+        assert!(jobs[0]["code"].is_null());
+        let events = db.events().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["action"], "job.recovered");
+    }
+
+    #[tokio::test]
+    async fn expired_unclaimed_handoff_is_fenced_but_uncertain_tmux_launch_keeps_reservation() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state(temp.path());
+        let direct = expired_job(&state, "direct", true);
+        let tmux = expired_job(&state, "tmux", false);
+        state.reconcile().await.unwrap();
+        assert!(direct.with_extension("recovered").exists());
+        assert!(runtime::run_job(&direct, &state.cfg).await.is_err());
+        assert!(!tmux.with_extension("recovered").exists());
+        {
+            let db = state.db.lock().unwrap();
+            let active = active_jobs(&db).unwrap();
+            assert_eq!(active.len(), 1);
+            assert_eq!(active[0]["id"], "tmux");
+            assert_eq!(active[0]["state"], "unknown");
+            assert_eq!(db.events().unwrap()[0]["action"], "job.handoff.expired");
+        }
+        let rejected = state
+            .launch(
+                "conflict".into(),
+                "test",
+                vec![],
+                vec!["host:test".into()],
+                false,
+            )
+            .await
+            .unwrap_err();
+        assert!(rejected.to_string().contains("Zielressource"));
+        state
+            .request(json!({"method":"job.recover","id":"tmux","confirm":"tmux"}))
+            .await
+            .unwrap();
+        assert!(active_jobs(&state.db.lock().unwrap()).unwrap().is_empty());
+        assert!(runtime::run_job(&tmux, &state.cfg).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn compose_alias_conflict_is_rejected_before_taking_a_backup() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state(temp.path());
+        let dir = state.cfg.compose_root.join("demo");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("compose.yml"), "fixture").unwrap();
+        symlink("compose.yml", dir.join("alias.yml")).unwrap();
+        state.hosts.lock().unwrap().push(Host {
+            name: "demo".into(),
+            docker_deployment: true,
+            address: "example.invalid".into(),
+            user: "fixture".into(),
+            port: 22,
+            key: None,
+            extra: vec![],
+            issue: None,
+        });
+        let edit = |file| json!({"method":"compose.edit","file":file,"terminal":true});
+        let job = state.request(edit("demo/alias.yml")).await.unwrap();
+        let id = job["id"].as_str().unwrap();
+        let spec = load_spec(&state.job_path(id)).unwrap().unwrap();
+        let canonical = dir.join("compose.yml").canonicalize().unwrap();
+        assert_eq!(
+            spec.resources.unwrap(),
+            vec![
+                "host:demo".into(),
+                format!("compose:{}", canonical.display())
+            ]
+        );
+        let rejected = state.request(edit("demo/compose.yml")).await.unwrap_err();
+        assert!(rejected.to_string().contains("Zielressource"));
+        let backups = fs::read_dir(temp.path().join("jobs"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "before"))
+            .collect::<Vec<_>>();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(fs::read_to_string(&backups[0]).unwrap(), "fixture");
+        assert_eq!(
+            backups[0].metadata().unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    #[tokio::test]
+    async fn recorded_exit_takes_precedence_over_recovery() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = state(temp.path());
+        let path = expired_job(&state, "job", true);
+        assert_eq!(runtime::run_job(&path, &state.cfg).await.unwrap(), 0);
+        assert!(state
+            .request(json!({"method":"job.recover","id":"job","confirm":"job"}))
+            .await
+            .is_err());
+        state.reconcile().await.unwrap();
+        let db = state.db.lock().unwrap();
+        assert_eq!(db.jobs().unwrap()[0]["state"], "finished");
+        assert_eq!(db.jobs().unwrap()[0]["code"], 0);
+        assert_eq!(db.events().unwrap()[0]["action"], "job.end");
+    }
+
+    #[test]
+    fn duplicate_limits_are_rejected_across_spellings() {
+        let parse = |args: &[&str]| {
+            let args = args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+            control_limit(&args).map(|target| target.map(str::to_string))
+        };
+        assert_eq!(
+            parse(&["--limit", "host-a"]).unwrap().as_deref(),
+            Some("host-a")
+        );
+        assert_eq!(parse(&["--limit=host-a"]).unwrap(), None);
+        assert!(parse(&["--limit", "host-a", "-l", "host-b"]).is_err());
+        assert!(parse(&["--limit=host-a", "-lhost-b"]).is_err());
+        assert!(parse(&["--limit", "-l", "host-b"]).is_err());
+        assert_eq!(
+            parse(&["--limit", "host-a", "--", "-l", "host-b"]).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn compose_paths_stay_under_the_selected_host() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir(root.join("a")).unwrap();
+        fs::create_dir(root.join("b")).unwrap();
+        fs::write(root.join("a/compose.yml"), "fixture").unwrap();
+        fs::write(root.join("b/compose.yml"), "fixture").unwrap();
+        symlink("compose.yml", root.join("a/local.yml")).unwrap();
+        symlink("../b/compose.yml", root.join("a/remote.yml")).unwrap();
+        symlink("a", root.join("alias")).unwrap();
+        assert_eq!(
+            compose_path(root, "a/local.yml").unwrap(),
+            compose_path(root, "a/compose.yml").unwrap()
+        );
+        assert!(compose_path(root, "a/remote.yml").is_err());
+        assert!(compose_path(root, "a/../b/compose.yml").is_err());
+        assert!(compose_path(root, "alias/compose.yml").is_err());
+    }
 }

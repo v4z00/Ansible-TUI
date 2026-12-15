@@ -1,3 +1,11 @@
+s0.3.3 – 2026-12-15
+Terminal state is restored after interruptions. Initial configuration is written atomically.
+Unknown jobs retain their reservations until a verified result or confirmed
+recovery. Recovery checks the execution lease and local process state, records
+an audit event, and preserves an unknown exit code. Control jobs reject duplicate
+limit options, and Compose edits reserve the host and canonical file before
+taking the private backup.
+
 2026-12-06
 CI provisions OpenSSH in the Debian jobs and validates the grouped Dependabot configuration.
 CI checks repository Ruff settings and formatting. Weekly grouped dependency updates target staging.

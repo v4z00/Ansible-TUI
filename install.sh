@@ -269,6 +269,7 @@ if [[ ! -e "$config" && ! -L "$config" ]]; then
 fi
 
 work=$(mktemp -d "$prefix/.setup.XXXXXXXX")
+config_work=
 created_command=no
 created_setup=no
 activated=no
@@ -277,6 +278,7 @@ cleanup() {
         if [[ "$created_command" == yes ]]; then rm -f -- "$command_path"; fi
         if [[ "$created_setup" == yes ]]; then rm -f -- "$setup_path"; fi
     fi
+    if [[ -n "$config_work" ]]; then rm -rf -- "$config_work"; fi
     rm -rf -- "$work" "$source_dir"
 }
 trap cleanup EXIT
@@ -314,10 +316,19 @@ if [[ -e "$config" || -L "$config" ]]; then
     printf 'Prüfe bestehende Konfiguration: %s\n' "$config"
     "$binary" --config "$config" validate
 else
+    config_parent=$(dirname -- "$config")
+    mkdir -p -- "$config_parent"
+    config_work=$(mktemp -d -- "$config_parent/.ansible-tui-init.XXXXXXXX")
     init=(init --project "$project")
     if [[ -n "$inventory" ]]; then init+=(--inventory "$inventory"); fi
     if [[ -n "$lang" ]]; then init+=(--lang "$lang"); fi
-    "$binary" --config "$config" "${init[@]}"
+    # Older releases may write directly to their config path. Publish only once
+    # init succeeds, on the same filesystem and without replacing a concurrent init.
+    "$binary" --config "$config_work/config.json" "${init[@]}"
+    [[ -f "$config_work/config.json" && ! -L "$config_work/config.json" ]] ||
+        die "Erstkonfiguration hat keine regulaere Datei erzeugt."
+    chmod 600 -- "$config_work/config.json"
+    ln -T -- "$config_work/config.json" "$config"
 fi
 
 if [[ "$binary" == "$work/release/ansible-tui" ]]; then

@@ -1,3 +1,11 @@
+s0.3.3 – 2026-12-15
+Nach Abbrüchen wird das Terminal wiederhergestellt. Die Erstkonfiguration wird atomar geschrieben.
+Unklare Aufträge behalten ihre Sperren bis zu einem verifizierten Ergebnis
+oder einer bestätigten Wiederherstellung. Diese prüft die Ausführungssperre
+und den lokalen Prozesszustand, protokolliert die Freigabe und lässt den Exitcode
+offen. Control-Aufträge lehnen doppelte Limits ab. Compose sperrt Host und
+kanonische Datei vor der privaten Sicherung.
+
 2026-12-06
 CI installiert OpenSSH in den Debian-Jobs und prüft die gruppierte Dependabot-Konfiguration.
 CI prüft die Ruff-Regeln des Repositories und die Formatierung. Wöchentlich gruppierte Abhängigkeitsupdates zielen auf staging.

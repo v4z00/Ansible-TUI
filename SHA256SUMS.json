@@ -30,27 +30,27 @@
       "mode": "0644"
     },
     "API.de.txt": {
-      "sha256": "bba4d94c0ce0f5998afd353c27338df4f5e8c4efc1bcdac2df712d919a85bb00",
+      "sha256": "e40161272eb007dff1c4cfda1ad11e5afc8006ba1e5a6502b7c7d0bed18d0247",
       "mode": "0644"
     },
     "API.txt": {
-      "sha256": "0f58551988147ca7c4ac8ba2a04824fc67e06da89f7950467615d9488f92fc49",
+      "sha256": "3b852cc2bd1b419eb8c409bc7404acf2b3c7ff1425407ccdf4fcae1c80d41552",
       "mode": "0644"
     },
     "CHANGELOG.de.txt": {
-      "sha256": "dc86ba64cfe18a2f26e3f9227300195e00e2c00b09b9edc266c2df45abd302bc",
+      "sha256": "9bf6faf9e3ae2b84de011a463c4544b2e7ac627b66db779f6ab1a5a5a67ab513",
       "mode": "0644"
     },
     "CHANGELOG.txt": {
-      "sha256": "05f18cfd631bd0ffa7f50aeb0f698d6b8220300bf1200657d33e6bcb1a0b7f8f",
+      "sha256": "0a0de182dd6f0408e182adec35875aac226e0def3ff5520d385110ab946a6c0b",
       "mode": "0644"
     },
     "Cargo.lock": {
-      "sha256": "5b531828869c3895a151451e8722fdc85d5fc3f170242339a9cddcf1135d718b",
+      "sha256": "262984ed33f96648d097e117173575a7d574c0447bd59ec0a43976a0d2c7cbcd",
       "mode": "0644"
     },
     "Cargo.toml": {
-      "sha256": "9dac2cac1d7f908b092843c8dca3690df0c2435a957bc7fe4d752b0376736ac7",
+      "sha256": "ca9abd8e95e402f934c2e192a9444d5f34f8dfe5f457ae451bf080ad3e472f1e",
       "mode": "0644"
     },
     "LICENSE": {
@@ -86,15 +86,15 @@
       "mode": "0644"
     },
     "docs/BETRIEB.txt": {
-      "sha256": "17ae5a04497a662343f2079cfa467f9a176d9c250d9440f7ef861e8e7dfbb352",
+      "sha256": "16c19c3e4a37801838e920ca65afd03483b0d2b8c4b319f53e55617e8f6a0e14",
       "mode": "0644"
     },
     "docs/OPERATIONS.md": {
-      "sha256": "c5b03b0c5c949080513eb9bc45b3880c5feb12ba1170a9d5b8ae0ddd67035da4",
+      "sha256": "d1e3d8e8265df49a592ae30c0f04cb5a786c09dd789b92303891d84f5233b4b8",
       "mode": "0644"
     },
     "install.sh": {
-      "sha256": "0f9f83685fd5394c099e704568438cab9cdd4acf40f5ab76420ed65d7eea0344",
+      "sha256": "b4910f60914ae8f412a34f6cb06b687a6762a033c7e9319ce629b872831eb6fc",
       "mode": "0755"
     },
     "integration/ansible/strategy/mjh_linear.py": {
@@ -110,7 +110,7 @@
       "mode": "0644"
     },
     "src/config.rs": {
-      "sha256": "4ebdbae99a1712f07d174290792019881d5bb7366bb0c79f627b3f68f132c797",
+      "sha256": "d8fe575fbfea68e00869b556a9a244413a8491ec532fb98a511ecd86050e5887",
       "mode": "0644"
     },
     "src/db.rs": {
@@ -118,7 +118,7 @@
       "mode": "0644"
     },
     "src/main.rs": {
-      "sha256": "c60e90dbca47487adfbccf0933b8485908ca849344709806e7ac942131feb703",
+      "sha256": "cc29ae435f820d763a11c3516bb6beccd9f777bd4aeb8e9da4c49ff22a3b48fe",
       "mode": "0644"
     },
     "src/preferences.rs": {
@@ -126,15 +126,15 @@
       "mode": "0644"
     },
     "src/runtime.rs": {
-      "sha256": "73033f949ff0ad0f0bdc4ce4b6c2f17d01b93be937f017a7276c6577dc1e3157",
+      "sha256": "2a87f418088a95e8b9fee0de3b22ea3a1945c9c126193997c18c371072004fb7",
       "mode": "0644"
     },
     "src/service.rs": {
-      "sha256": "f6cf30d2fbf7d7fd05ab318f3ef43d25d575f6cce7d1acd3bf103599b77aa467",
+      "sha256": "8a5c15d33762f07ece8879286450cc8126e6338d1120d6ffb670531c686342b2",
       "mode": "0644"
     },
     "src/ui.rs": {
-      "sha256": "9f3f45e83d31840a83860c4594d25e5a6f290b149ee4fd08c82e95ef3de93542",
+      "sha256": "1457ed95f29810c89d6c8cbd96440a64ffa86a19323871a60158ca0c423c036e",
       "mode": "0644"
     },
     "tests/ansible_adapter.py": {
@@ -159,6 +159,10 @@
     },
     "tests/standalone.py": {
       "sha256": "a83c2d2b856caae1d856719ffb3945f52cb974d67ace9f54a8af1c8caf773db0",
+      "mode": "0644"
+    },
+    "tests/terminal.rs": {
+      "sha256": "8f89f070dc9be397375193f37311e13fd52d1a427ae332e2a38d3444db10c54d",
       "mode": "0644"
     }
   }

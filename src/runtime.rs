@@ -2,7 +2,13 @@ use crate::config::Config;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{os::unix::fs::PermissionsExt, path::Path, process::Stdio};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{ErrorKind, Write},
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    path::Path,
+    process::Stdio,
+};
 use tokio::{io::AsyncReadExt, process::Command};
 
 pub async fn output(mut cmd: Command, seconds: u64) -> Result<String> {
@@ -92,25 +98,52 @@ pub async fn job_terminal(cfg: &Config, pane: &str, id: &str) -> Result<(bool, O
         "-p",
         "-t",
         pane,
-        "#{session_name}|#{pane_dead}|#{pane_dead_status}|#{window_name}",
+        "#{session_name}|#{pane_id}|#{pane_dead}|#{pane_dead_status}|#{window_name}",
     ]);
     let result = output(command, 5)
         .await
         .context("Auftragsterminal ist nicht mehr erreichbar")?;
     // tmux 3.5a maps literal tabs in formats to underscores. Use printable
     // separators with free-form names last so a name may contain the separator.
-    let mut fields = result.trim_end_matches(['\r', '\n']).splitn(4, '|');
+    let mut fields = result.trim_end_matches(['\r', '\n']).splitn(5, '|');
     let session = fields.next();
+    let observed_pane = fields.next();
     let dead = fields.next().context("Terminalstatus fehlt")?;
     let code = fields.next().and_then(|status| status.parse().ok());
     let window = fields.next().context("Terminalname fehlt")?;
     anyhow::ensure!(
         session == Some("ansible-tui")
+            && observed_pane == Some(pane)
             && matches!(dead, "0" | "1")
-            && window.ends_with(&format!("[{id}]")),
+            && window.ends_with(&format!(" [{id}]")),
         "Terminal gehoert nicht zum ausgewaehlten Auftrag"
     );
     Ok((dead == "1", code))
+}
+pub async fn find_job_pane(cfg: &Config, id: &str) -> Option<String> {
+    let mut command = tmux(cfg);
+    command.args([
+        "list-panes",
+        "-s",
+        "-t",
+        "=ansible-tui",
+        "-F",
+        "#{pane_id}|#{pane_dead}|#{@mjh_owned}|#{window_name}",
+    ]);
+    let result = output(command, 3).await.ok()?;
+    let suffix = format!(" [{id}]");
+    let mut panes = result.lines().filter_map(|line| {
+        let (pane, window) = line.split_once("|0|1|")?;
+        (window.ends_with(&suffix)
+            && pane.strip_prefix('%').is_some_and(|number| {
+                !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+            }))
+        .then_some(pane)
+    });
+    match (panes.next(), panes.next()) {
+        (Some(pane), None) => Some(pane.to_string()),
+        _ => None,
+    }
 }
 pub async fn tmux_ready(cfg: &Config) -> Result<()> {
     let mut c = tmux(cfg);
@@ -584,6 +617,8 @@ pub struct JobSpec {
     pub argv: Vec<String>,
     #[serde(default)]
     pub direct: bool,
+    // Missing on jobs issued before both launch modes shared an execution fence.
+    pub resources: Option<Vec<String>>,
 }
 fn navigation_hint(windows: &str) -> String {
     let mut live = windows.lines().filter_map(|line| {
@@ -629,23 +664,89 @@ fn install_strategy(cfg: &Config) -> Result<std::path::PathBuf> {
     }
     Ok(directory)
 }
-/// Acquire the execution lease of a direct job. The coordinator uses the
-/// same lock when finalizing an abandoned launch.
-pub fn direct_lock(path: &Path) -> Result<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    Ok(std::fs::OpenOptions::new()
-        .create(true)
+pub fn create_job_lease(path: &Path) -> Result<()> {
+    OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(path.with_extension("execution.lock"))?;
+    Ok(())
+}
+
+pub fn try_job_lease(path: &Path, guarded: bool) -> Result<Option<File>> {
+    let lease = OpenOptions::new()
+        .create(!guarded)
         .truncate(false)
         .read(true)
         .write(true)
         .mode(0o600)
-        .open(path.with_extension("direct.lock"))?)
+        .open(path.with_extension(if guarded {
+            "execution.lock"
+        } else {
+            "direct.lock"
+        }))?;
+    match fs2::FileExt::try_lock_exclusive(&lease) {
+        Ok(()) => Ok(Some(lease)),
+        Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
+            Ok(None)
+        }
+        Err(error) => Err(error.into()),
+    }
 }
-pub fn write_result(path: &Path, code: i32) -> Result<()> {
-    let temp = path.with_extension("result.tmp");
-    std::fs::write(&temp, code.to_string())?;
-    std::fs::rename(temp, path.with_extension("result"))?;
+
+pub fn read_job_file(path: &Path) -> Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub fn write_job_file(path: &Path, extension: &str, value: &str) -> Result<()> {
+    let temp = path.with_extension(format!("{extension}.tmp"));
+    let mut file = OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .mode(0o600)
+        .open(&temp)?;
+    file.write_all(value.as_bytes())?;
+    file.sync_all()?;
+    fs::rename(temp, path.with_extension(extension))?;
+    sync_job_directory(path)
+}
+
+pub fn sync_job_directory(path: &Path) -> Result<()> {
+    File::open(path.parent().context("Auftragsverzeichnis fehlt")?)?.sync_all()?;
     Ok(())
+}
+
+pub(crate) fn record_job_group(path: &Path) -> Result<()> {
+    // getpgrp has no arguments and returns the calling process's group.
+    let group = unsafe { libc::getpgrp() };
+    anyhow::ensure!(group > 1, "Prozessgruppe nicht verifizierbar");
+    // Publish before spawning anything. Once published this attempt may have
+    // started, even if the wrapper dies before collecting an exit status.
+    write_job_file(path, "started", &group.to_string())
+}
+
+pub fn job_group_is_gone(marker: &str) -> Result<bool> {
+    let group = marker
+        .parse::<libc::pid_t>()
+        .ok()
+        .filter(|&group| group > 1)
+        .context("Prozessgruppe nicht verifizierbar")?;
+    // Signal 0 checks the group without sending a signal. A permission error
+    // means the group exists, including processes not visible in ps output.
+    if unsafe { libc::kill(-group, 0) } == 0 {
+        return Ok(false);
+    }
+    let error = std::io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::ESRCH) => Ok(true),
+        Some(libc::EPERM) => Ok(false),
+        _ => Err(error).context("Prozessgruppe nicht verifizierbar"),
+    }
 }
 async fn enable_docker_adapter(
     command: &mut Command,
@@ -755,23 +856,36 @@ pub async fn run_job(path: &Path, cfg: &Config) -> Result<i32> {
     if spec.argv.is_empty() {
         bail!("Leerer Auftrag")
     }
-    let _lease = if spec.direct {
-        use fs2::FileExt;
-        let lease = direct_lock(path)?;
-        lease
-            .try_lock_exclusive()
-            .context("Auftrag laeuft bereits")?;
+    let guarded = spec.resources.is_some();
+    let lease = if spec.direct || guarded {
+        // A monitor probe also takes the lease briefly. Give the handoff a
+        // bounded chance to claim it rather than failing on that probe alone.
+        let lease = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            loop {
+                if let Some(lease) = try_job_lease(path, guarded)? {
+                    return Ok::<_, anyhow::Error>(lease);
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .context("Auftrag laeuft bereits oder wird geprueft")??;
         anyhow::ensure!(
-            !path.with_extension("result").exists(),
-            "Auftrag ist bereits abgeschlossen"
+            read_job_file(&path.with_extension("result"))?.is_none()
+                && read_job_file(&path.with_extension("recovered"))?.is_none()
+                && read_job_file(&path.with_extension("started"))?.is_none(),
+            "Auftrag wurde bereits ausgefuehrt oder abgeschlossen"
         );
-        // Ctrl+C goes to the foreground command. Keep this wrapper alive to
-        // record its result, including signal termination.
-        let interrupts = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-        Some((lease, interrupts))
+        Some(lease)
     } else {
         None
     };
+    // Ctrl+C goes to the foreground command. Keep this wrapper alive to
+    // record its result, including signal termination.
+    let _interrupts = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    if guarded {
+        record_job_group(path)?;
+    }
     let mut c = Command::new(&spec.argv[0]);
     c.env("PATH", cfg.command_path());
     c.args(&spec.argv[1..])
@@ -783,9 +897,10 @@ pub async fn run_job(path: &Path, cfg: &Config) -> Result<i32> {
     if !spec.direct {
         println!("Zur Verwaltung: unten anklicken oder Ctrl+B loslassen, dann w.\n");
     }
-    let code = match c.status().await {
-        Ok(status) => {
+    let code = match c.spawn() {
+        Ok(mut child) => {
             use std::os::unix::process::ExitStatusExt;
+            let status = child.wait().await?;
             status
                 .code()
                 .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
@@ -798,7 +913,8 @@ pub async fn run_job(path: &Path, cfg: &Config) -> Result<i32> {
     if adapted {
         let _ = write_interaction(&interaction, "done", "");
     }
-    write_result(path, code)?;
+    write_job_file(path, "result", &code.to_string())?;
+    drop(lease);
     if spec.direct {
         println!("\nAuftrag {} beendet, Exit {code}.", spec.id);
         return Ok(code);

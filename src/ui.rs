@@ -5,6 +5,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use crossterm::{
+    cursor::Show,
     event::{
         self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
         KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -16,7 +17,14 @@ use ratatui::{prelude::*, widgets::*};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    io,
+    fs::File,
+    io::{self, IsTerminal, Read, Write},
+    os::{
+        fd::{AsFd, OwnedFd},
+        unix::{net::UnixStream, process::CommandExt},
+    },
+    process::{Child, Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -74,6 +82,7 @@ enum Action {
     Compose,
     JobOpen,
     JobStop,
+    JobRecover,
     JobCapture,
     JobLog,
     JobAck,
@@ -253,6 +262,7 @@ struct Model {
     form: Option<Form>,
     picker: Option<Picker>,
     confirm: Option<Value>,
+    confirm_id: String,
     confirm_start: bool,
     confirm_foreground: bool,
     confirm_scroll: u16,
@@ -404,6 +414,16 @@ fn jobs(m: &Model) -> Vec<&Value> {
             )
         })
         .collect()
+}
+fn recoverable_job(m: &Model) -> Option<&str> {
+    if m.pending.contains("job.recover") {
+        return None;
+    }
+    let job = *jobs(m).get(m.index)?;
+    if job["state"] != "unknown" {
+        return None;
+    }
+    job["id"].as_str().filter(|id| !id.is_empty())
 }
 fn events(m: &Model) -> Vec<&Value> {
     m.events
@@ -612,6 +632,7 @@ fn job_status(job: &Value) -> (String, Color) {
     }
     match job["state"].as_str().unwrap_or("") {
         "finished" if job["code"].as_i64().unwrap_or(0) == 0 => ("[ok] Fertig".into(), GOOD),
+        "interrupted" if job["code"].is_null() => ("[!] Abbruch (Exit ?)".into(), BAD),
         "finished" | "failed" | "interrupted" => (
             format!(
                 "[!] Fehler {}",
@@ -707,7 +728,10 @@ fn buttons_toned(
             action,
             Action::Inventory | Action::DockerPicker | Action::FormPreview | Action::ConfirmAccept
         );
-        let danger = matches!(action, Action::Docker("stop" | "restart") | Action::JobStop);
+        let danger = matches!(
+            action,
+            Action::Docker("stop" | "restart") | Action::JobStop | Action::JobRecover
+        );
         let tone = tones.get(i).copied().flatten();
         let color = tone.unwrap_or(if danger { BAD } else { ACCENT });
         f.render_widget(
@@ -889,6 +913,7 @@ fn action_items(m: &Model) -> Vec<(String, Action)> {
             ("Fehler quittieren", Action::JobAck),
             ("Ausgabelog leeren", Action::JobLogClear),
             ("Terminal schliessen", Action::JobClose),
+            ("Sperren freigeben", Action::JobRecover),
         ],
         5 => vec![
             ("Verlauf leeren", Action::EventsClear),
@@ -909,6 +934,7 @@ fn action_items(m: &Model) -> Vec<(String, Action)> {
             Action::Page(3) | Action::HostDocker => enabled(m, "docker_enabled"),
             Action::Ssh | Action::Tunnel => enabled(m, "ssh_enabled"),
             Action::TmuxList => enabled(m, "tmux_enabled"),
+            Action::JobRecover => recoverable_job(m).is_some(),
 
             _ => true,
         })
@@ -934,6 +960,7 @@ fn action_items(m: &Model) -> Vec<(String, Action)> {
                 Action::JobAck => "Ctrl+A",
                 Action::JobLogClear => "Ctrl+L",
                 Action::JobClose => "Ctrl+W",
+                Action::JobRecover => "Ctrl+U",
                 Action::EventsClear => "Ctrl+L",
                 _ => "",
             };
@@ -1651,9 +1678,17 @@ fn starts_job(req: &Value) -> bool {
         )
     )
 }
-fn confirm_actions(req: &Value) -> Vec<(String, Action)> {
+fn recovery_id_matches(req: &Value, id: &str) -> bool {
+    !id.is_empty() && req["id"] == id
+}
+
+fn confirm_actions(req: &Value, id: &str) -> Vec<(String, Action)> {
     let mut actions = vec![("Zurueck".into(), Action::Cancel)];
-    if !starts_job(req) {
+    if req["method"] == "job.recover" {
+        if recovery_id_matches(req, id) {
+            actions.push(("Sperren freigeben".into(), Action::ConfirmAccept));
+        }
+    } else if !starts_job(req) {
         actions.push(("Starten".into(), Action::ConfirmAccept));
     } else if req["direct"] == true {
         actions.push(("Vordergrund starten".into(), Action::ConfirmForeground));
@@ -1676,6 +1711,7 @@ fn preview(req: &Value) -> String {
         "settings.update"=>lines.push(format!("Eigene Einstellungen speichern:\n{}\nWirkt im Add-on; keine Playbooks oder Dienstneustarts.",serde_json::to_string_pretty(&req["values"]).unwrap_or_default())),
         "inventory.clear"=>lines.push("Geladene Hosts, Gruppen und Dockerstatus aus dem RAM-Cache entfernen. Auftraege und Inventory-Dateien bleiben erhalten.".into()),
         "job.stop"=>lines.push(format!("Ctrl+C an Auftrag {}\nDies kann den laufenden Vorgang abbrechen.",label(req,"id"))),
+        "job.recover"=>return format!("Auftrag: {}\n\nVor der Freigabe pruefen: Abgekoppelte lokale Prozesse und Arbeiten auf Zielsystemen muessen beendet sein.\n\nDie Freigabe beendet und wiederholt keinen Auftrag. Sie wird protokolliert; der Exitcode bleibt unbekannt.",label(req,"id")),
         "job.ack"=>lines.push("Fehler/Abbruch als zur Kenntnis genommen markieren. Anzeige wird gruen; urspruenglicher Zustand und Exitcode bleiben erhalten.".into()),
         "job.log.clear"=>lines.push("Ausgabelog samt Rotationen dieses abgeschlossenen Auftrags entfernen. Kein laufender Auftrag wird beendet; Ergebnis und Verlauf bleiben erhalten.".into()),
         "job.close"=>lines.push("Beendetes Terminalfenster schliessen. Auftragsstatus, Kenntnisnahme und vorhandene Ausgabelogs bleiben erhalten.".into()),
@@ -1804,8 +1840,14 @@ fn modal(f: &mut Frame, m: &mut Model) -> Screen {
         }
         buttons(f, parts[2], actions, m.modal_button, &mut screen);
     } else if let Some(req) = &m.confirm {
-        let block = panel("Vorschau · Auftrag pruefen", true).border_style(Style::default().fg(
-            if req["method"] == "job.stop" || req["method"] == "docker.start" {
+        let recovery = req["method"] == "job.recover";
+        let title = if recovery {
+            "Unklarer Auftrag · Sperren freigeben"
+        } else {
+            "Vorschau · Auftrag pruefen"
+        };
+        let block = panel(title, true).border_style(Style::default().fg(
+            if recovery || req["method"] == "job.stop" || req["method"] == "docker.start" {
                 WARN
             } else {
                 GOOD
@@ -1813,7 +1855,12 @@ fn modal(f: &mut Frame, m: &mut Model) -> Screen {
         ));
         let inner = block.inner(p);
         f.render_widget(block, p);
-        let parts = Layout::vertical([Constraint::Min(3), Constraint::Length(3)]).split(inner);
+        let parts = Layout::vertical([
+            Constraint::Min(3),
+            Constraint::Length(if recovery { 2 } else { 0 }),
+            Constraint::Length(3),
+        ])
+        .split(inner);
         f.render_widget(
             Paragraph::new(preview(req))
                 .wrap(Wrap { trim: false })
@@ -1821,10 +1868,17 @@ fn modal(f: &mut Frame, m: &mut Model) -> Screen {
                 .style(Style::default().fg(TEXT)),
             parts[0],
         );
+        if recovery {
+            f.render_widget(
+                Paragraph::new(format!("Auftrags-ID exakt eingeben:\n> {}", m.confirm_id))
+                    .style(Style::default().fg(ACCENT)),
+                parts[1],
+            );
+        }
         buttons(
             f,
-            parts[1],
-            confirm_actions(req),
+            parts[2],
+            confirm_actions(req, &m.confirm_id),
             Some(if m.confirm_foreground && req["direct"] != true {
                 2
             } else if m.confirm_start {
@@ -2000,10 +2054,23 @@ fn confirm(m: &mut Model, mut req: Value) {
         req["direct"] = json!(true);
     }
     m.confirm = Some(req);
+    m.confirm_id.clear();
     m.confirm_start = false;
     m.confirm_foreground = false;
     m.confirm_scroll = 0;
     m.error = false;
+}
+fn take_confirmation(m: &mut Model) -> Option<Value> {
+    let req = m.confirm.as_ref()?;
+    if req["method"] != "job.recover" {
+        return m.confirm.take();
+    }
+    if !recovery_id_matches(req, &m.confirm_id) {
+        return None;
+    }
+    let mut req = m.confirm.take()?;
+    req["confirm"] = json!(std::mem::take(&mut m.confirm_id));
+    Some(req)
 }
 fn text_field(id: &str, title: &str) -> Value {
     json!({"id":id,"label":title,"description":title,"type":"string"})
@@ -2169,17 +2236,161 @@ fn form_request(form: &Form) -> Result<Value> {
     }
     Ok(json!({"method":"control.start","command":form.command,"values":values}))
 }
+fn restore_terminal(
+    mut out: impl Write,
+    restore_raw: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    let raw = restore_raw();
+    let mouse = execute!(out, DisableMouseCapture);
+    let screen = execute!(out, LeaveAlternateScreen);
+    let cursor = execute!(out, Show);
+    raw.and(mouse).and(screen).and(cursor)
+}
+
+// Keep a copy of the original tty state in a separate process. Its control
+// socket closes even on abort or SIGKILL, when Drop cannot run.
+struct TerminalWatch {
+    control: UnixStream,
+    child: Child,
+}
+
+impl TerminalWatch {
+    fn start() -> Result<Self> {
+        anyhow::ensure!(
+            io::stdout().is_terminal(),
+            "TUI braucht ein Ausgabeterminal"
+        );
+        let input = if io::stdin().is_terminal() {
+            io::stdin().as_fd().try_clone_to_owned()?
+        } else {
+            File::open("/dev/tty")?.into()
+        };
+        let (control, peer) = UnixStream::pair()?;
+        let mut command = Command::new(std::env::current_exe()?);
+        command
+            .arg("restore-terminal")
+            .env_remove("CONTROLLER_LANG")
+            .stdin(Stdio::from(OwnedFd::from(peer)))
+            .stderr(Stdio::from(input));
+        // A terminal hangup or a signal to the foreground process group
+        // must not kill the watcher before it can restore inherited tty FDs.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut watch = Self {
+            control,
+            child: command.spawn()?,
+        };
+        watch.control.read_exact(&mut [0])?;
+        Ok(watch)
+    }
+}
+
+impl Drop for TerminalWatch {
+    fn drop(&mut self) {
+        let _ = self.control.shutdown(std::net::Shutdown::Write);
+        let _ = self.child.wait();
+    }
+}
+
+pub(crate) fn restore_terminal_after_exit() -> Result<()> {
+    let mut control = UnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
+    control.peer_addr()?;
+    // The parent passes the same input tty crossterm uses as our fd 2.
+    let mut original = std::mem::MaybeUninit::uninit();
+    if unsafe { libc::tcgetattr(libc::STDERR_FILENO, original.as_mut_ptr()) } == -1 {
+        return Err(io::Error::last_os_error().into());
+    }
+    let original = unsafe { original.assume_init() };
+    control.write_all(b"1")?;
+    let mut active = false;
+    let read = loop {
+        let mut state = [0];
+        match control.read(&mut state) {
+            Ok(0) => break Ok(()),
+            Ok(_) => active = state == *b"+",
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => break Err(error),
+        }
+    };
+    if active {
+        restore_terminal(io::stdout(), || {
+            if unsafe { libc::tcsetattr(libc::STDERR_FILENO, libc::TCSANOW, &original) } == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        })?;
+    }
+    read.map_err(Into::into)
+}
+
+#[derive(PartialEq, Eq)]
+enum TerminalState {
+    Restored,
+    Dirty,
+    Active,
+}
+
+struct TerminalMode<'a> {
+    watch: TerminalWatch,
+    state: TerminalState,
+    foreground: &'a AtomicBool,
+}
+
+impl TerminalMode<'_> {
+    fn enter(&mut self) -> Result<()> {
+        self.foreground.store(false, Ordering::Relaxed);
+        self.watch.control.write_all(b"+")?;
+        self.state = TerminalState::Dirty;
+        enable_raw_mode()?;
+        execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
+        self.state = TerminalState::Active;
+        Ok(())
+    }
+
+    fn restore(&mut self) -> Result<()> {
+        if self.state != TerminalState::Restored {
+            self.state = TerminalState::Dirty;
+            restore_terminal(io::stdout(), disable_raw_mode)?;
+            self.watch.control.write_all(b"-")?;
+            self.state = TerminalState::Restored;
+        }
+        Ok(())
+    }
+
+    fn suspend(&mut self) -> Result<()> {
+        self.restore()?;
+        self.foreground.store(true, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn resume(&mut self, terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> Result<()> {
+        let result = self.enter().and_then(|()| Ok(terminal.clear()?));
+        if result.is_err() {
+            let _ = self.restore();
+        }
+        result
+    }
+}
+
+impl Drop for TerminalMode<'_> {
+    fn drop(&mut self) {
+        let _ = self.restore();
+    }
+}
+
 async fn attach(
     cfg: &Config,
     pane: &str,
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    mode: &mut TerminalMode<'_>,
 ) -> Result<()> {
-    disable_raw_mode()?;
-    execute!(
-        terminal.backend_mut(),
-        DisableMouseCapture,
-        LeaveAlternateScreen
-    )?;
+    mode.suspend()?;
     let same = std::env::var("TMUX").ok().is_some_and(|s| {
         s.split(',').next().is_some_and(|socket| {
             Some(socket) == cfg.tmux_socket.to_str()
@@ -2195,18 +2406,12 @@ async fn attach(
     } else {
         let mut select = crate::runtime::tmux(cfg);
         select.args(["select-window", "-t", pane]);
-        let _ = select.status().await;
+        let _ = select.kill_on_drop(true).status().await;
         c.env_remove("TMUX")
             .args(["attach-session", "-t", "ansible-tui"]);
     }
-    let status = c.status().await;
-    enable_raw_mode()?;
-    execute!(
-        terminal.backend_mut(),
-        EnterAlternateScreen,
-        EnableMouseCapture
-    )?;
-    terminal.clear()?;
+    let status = c.kill_on_drop(true).status().await;
+    mode.resume(terminal)?;
     anyhow::ensure!(
         status?.success(),
         "tmux konnte das Aufgabenfenster nicht oeffnen"
@@ -2253,6 +2458,7 @@ async fn execute_action(
     tx: &tokio::sync::mpsc::Sender<Reply>,
     cfg: &Config,
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    mode: &mut TerminalMode<'_>,
 ) -> Result<()> {
     if m.picker.is_none() {
         m.picker_filter = false;
@@ -2288,16 +2494,8 @@ async fn execute_action(
     }
     match a {
         Action::RunDirect(path) => {
-            let _interrupts =
-                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
             let exe = std::env::current_exe()?;
-            disable_raw_mode()?;
-            execute!(
-                terminal.backend_mut(),
-                DisableMouseCapture,
-                LeaveAlternateScreen
-            )?;
-            terminal.show_cursor()?;
+            mode.suspend()?;
             let status = tokio::process::Command::new(exe)
                 .arg("--config")
                 .arg(&m.config_path)
@@ -2305,13 +2503,7 @@ async fn execute_action(
                 .arg(path)
                 .status()
                 .await;
-            enable_raw_mode()?;
-            execute!(
-                terminal.backend_mut(),
-                EnterAlternateScreen,
-                EnableMouseCapture
-            )?;
-            terminal.clear()?;
+            mode.resume(terminal)?;
             let status = status?;
             note(
                 m,
@@ -2321,7 +2513,7 @@ async fn execute_action(
             send(m, tx, cfg, "jobs", json!({"method":"jobs.list"}));
         }
         Action::OpenPane(pane) => {
-            attach(cfg, &pane, terminal).await?;
+            attach(cfg, &pane, terminal, mode).await?;
         }
         Action::TmuxList => send(m, tx, cfg, "detail", json!({"method":"tmux.list"})),
         Action::KeyHelp => {
@@ -2341,7 +2533,7 @@ async fn execute_action(
                         crate::runtime::job_terminal(cfg, &pane, &id).await?;
                         m.input_seen.insert(id.clone(), token.to_string());
                         m.auto_return = Some((id, pane.clone()));
-                        attach(cfg, &pane, terminal).await?;
+                        attach(cfg, &pane, terminal, mode).await?;
                     }
                 }
             }
@@ -2399,7 +2591,8 @@ async fn execute_action(
             if m.picker.is_some() {
                 m.picker = None
             } else if m.confirm.is_some() {
-                m.confirm = None
+                m.confirm = None;
+                m.confirm_id.clear();
             } else if m.detail.is_some() {
                 m.detail = None
             } else {
@@ -2407,7 +2600,7 @@ async fn execute_action(
             }
         }
         Action::ConfirmAccept | Action::ConfirmForeground => {
-            if let Some(mut req) = m.confirm.take() {
+            if let Some(mut req) = take_confirmation(m) {
                 m.form = None;
                 let foreground =
                     (a == Action::ConfirmForeground || req["direct"] == true) && starts_job(&req);
@@ -2418,7 +2611,9 @@ async fn execute_action(
                     m,
                     tx,
                     cfg,
-                    if foreground {
+                    if req["method"] == "job.recover" {
+                        "job.recover"
+                    } else if foreground {
                         "launch.foreground"
                     } else {
                         "launch"
@@ -2719,6 +2914,11 @@ async fn execute_action(
                 );
             }
         }
+        Action::JobRecover if m.page == 4 => {
+            if let Some(id) = recoverable_job(m) {
+                confirm(m, json!({"method":"job.recover","id":id}));
+            }
+        }
         Action::Activate
         | Action::JobOpen
         | Action::JobStop
@@ -2738,7 +2938,7 @@ async fn execute_action(
                             j["id"].as_str().context("Job fehlt")?,
                         )
                         .await?;
-                        attach(cfg, pane, terminal).await?;
+                        attach(cfg, pane, terminal, mode).await?;
                     } else {
                         note(m, "Dieser Auftrag lief direkt im Terminal.", false);
                     }
@@ -2889,6 +3089,9 @@ fn quick_action(key: KeyEvent, m: &Model) -> Option<Action> {
         KeyCode::Char('a') if m.page == 4 => Some(Action::JobAck),
         KeyCode::Char('l') if m.page == 4 => Some(Action::JobLogClear),
         KeyCode::Char('w') if m.page == 4 => Some(Action::JobClose),
+        KeyCode::Char('u') if m.page == 4 && recoverable_job(m).is_some() => {
+            Some(Action::JobRecover)
+        }
         KeyCode::Char('l') if m.page == 5 => Some(Action::EventsClear),
         _ => None,
     }
@@ -3089,7 +3292,8 @@ fn key_action(key: KeyEvent, m: &mut Model, screen: &Screen) -> Option<Action> {
         return None;
     }
     if let Some(request) = m.confirm.as_ref() {
-        let actions = confirm_actions(request);
+        let recovery = request["method"] == "job.recover";
+        let actions = confirm_actions(request, &m.confirm_id);
         let selected = if m.confirm_foreground && request["direct"] != true {
             2
         } else if m.confirm_start {
@@ -3102,8 +3306,28 @@ fn key_action(key: KeyEvent, m: &mut Model, screen: &Screen) -> Option<Action> {
             KeyCode::Up => m.confirm_scroll = m.confirm_scroll.saturating_sub(1),
             KeyCode::PageDown => m.confirm_scroll = m.confirm_scroll.saturating_add(10),
             KeyCode::PageUp => m.confirm_scroll = m.confirm_scroll.saturating_sub(10),
-            KeyCode::Esc | KeyCode::Char('n') => return Some(Action::Cancel),
-            KeyCode::Char('y') => return Some(actions[1].1.clone()),
+            KeyCode::Esc => return Some(Action::Cancel),
+            KeyCode::Char('n') if !recovery => return Some(Action::Cancel),
+            KeyCode::Char('y') if !recovery => return Some(actions[1].1.clone()),
+            KeyCode::Backspace if recovery => {
+                m.confirm_id.pop();
+                m.confirm_start = false;
+            }
+            KeyCode::Char('u') if recovery && key.modifiers == KeyModifiers::CONTROL => {
+                m.confirm_id.clear();
+                m.confirm_start = false;
+            }
+            KeyCode::Char(c)
+                if recovery
+                    && c.is_ascii_graphic()
+                    && !key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                    && m.confirm_id.len() < 128 =>
+            {
+                m.confirm_id.push(c);
+                m.confirm_start = false;
+            }
             KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab => {
                 let back = matches!(key.code, KeyCode::Left | KeyCode::BackTab)
                     || key.modifiers.contains(KeyModifiers::SHIFT);
@@ -3763,7 +3987,7 @@ fn handle_reply(
                 false,
             );
         }
-        "launch" if value["maintenance"] == true => {
+        "launch" | "job.recover" if value["maintenance"] == true => {
             m.toast = None;
             note(m, label(&value, "message"), false);
             send(m, tx, cfg, "jobs", json!({"method":"jobs.list"}));
@@ -3806,6 +4030,8 @@ fn handle_reply(
     Ok(())
 }
 pub async fn run(cfg: Config, config_path: std::path::PathBuf) -> Result<()> {
+    use tokio::signal::unix::{signal, SignalKind};
+
     let (tx, mut rx) = tokio::sync::mpsc::channel(32);
     let mut m = Model {
         notice: "Verbinde mit lokalem Dienst …".into(),
@@ -3828,22 +4054,50 @@ pub async fn run(cfg: Config, config_path: std::path::PathBuf) -> Result<()> {
     ] {
         send(&mut m, &tx, &cfg, tag, json!({"method":method}));
     }
-    enable_raw_mode()?;
-    let mut out = io::stdout();
-    execute!(out, EnterAlternateScreen, EnableMouseCapture)?;
-    let mut terminal = Terminal::new(CrosstermBackend::new(out))?;
-    let result = event_loop(&cfg, &tx, &mut rx, &mut m, &mut terminal).await;
-    disable_raw_mode()?;
-    execute!(
-        terminal.backend_mut(),
-        DisableMouseCapture,
-        LeaveAlternateScreen
-    )?;
-    terminal.show_cursor()?;
+    let mut hangup = signal(SignalKind::hangup())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut quit = signal(SignalKind::quit())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    let foreground = AtomicBool::new(false);
+    let mut mode = TerminalMode {
+        watch: TerminalWatch::start().context("Terminal-Waechter starten")?,
+        state: TerminalState::Restored,
+        foreground: &foreground,
+    };
+    let mut interrupted = None;
+    let result = async {
+        mode.enter()?;
+        let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+        let interrupt_ui = async {
+            loop {
+                interrupt.recv().await;
+                // A foreground job receives the terminal's Ctrl+C itself.
+                if !foreground.load(Ordering::Relaxed) {
+                    break;
+                }
+            }
+        };
+        let number = tokio::select! {
+            biased;
+            _ = hangup.recv() => libc::SIGHUP,
+            _ = terminate.recv() => libc::SIGTERM,
+            _ = quit.recv() => libc::SIGQUIT,
+            _ = interrupt_ui => libc::SIGINT,
+            result = event_loop(&cfg, &tx, &mut rx, &mut m, &mut terminal, &mut mode) => return result,
+        };
+        interrupted = Some(number);
+        Ok(())
+    }.await;
+    let restore = mode.restore();
+    drop(mode);
     // Ctrl+Q/error returns the attached client to its calling terminal before
     // remain-on-exit=off closes this UI window. Never select a dead Shell pane.
     let leave = crate::runtime::leave_ui(&cfg).await;
-    result.and(leave)
+    result.and(restore).and(leave)?;
+    if let Some(number) = interrupted {
+        std::process::exit(128 + number);
+    }
+    Ok(())
 }
 async fn event_loop(
     cfg: &Config,
@@ -3851,12 +4105,16 @@ async fn event_loop(
     rx: &mut tokio::sync::mpsc::Receiver<Reply>,
     m: &mut Model,
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    mode: &mut TerminalMode<'_>,
 ) -> Result<()> {
     let mut last = Instant::now();
     let mut docker_tick = Instant::now() - Duration::from_secs(2);
     loop {
         if let Some(action) = m.queued.take() {
-            if let Err(e) = execute_action(action, m, tx, cfg, terminal).await {
+            if let Err(e) = execute_action(action, m, tx, cfg, terminal, mode).await {
+                if mode.state != TerminalState::Active {
+                    return Err(e);
+                }
                 note(m, e.to_string(), true);
             }
         }
@@ -3932,7 +4190,10 @@ async fn event_loop(
             if a == Action::Quit {
                 break;
             }
-            if let Err(e) = execute_action(a, m, tx, cfg, terminal).await {
+            if let Err(e) = execute_action(a, m, tx, cfg, terminal, mode).await {
+                if mode.state != TerminalState::Active {
+                    return Err(e);
+                }
                 note(m, e.to_string(), true);
             }
         }
@@ -3943,6 +4204,33 @@ async fn event_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn terminal_cleanup_attempts_screen_and_cursor_after_earlier_failures() {
+        #[derive(Default)]
+        struct FailFirstWrite {
+            failed: bool,
+            bytes: Vec<u8>,
+        }
+        impl Write for FailFirstWrite {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                if !self.failed {
+                    self.failed = true;
+                    return Err(io::Error::other("mouse reset failed"));
+                }
+                self.bytes.write(data)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut out = FailFirstWrite::default();
+        let error =
+            restore_terminal(&mut out, || Err(io::Error::other("raw reset failed"))).unwrap_err();
+        assert_eq!(error.to_string(), "raw reset failed");
+        assert!(out.failed);
+        assert!(out.bytes.ends_with(b"\x1b[?1049l\x1b[?25h"));
+    }
+
     fn render(m: &mut Model, w: u16, h: u16) -> (Terminal<ratatui::backend::TestBackend>, Screen) {
         let mut t = Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
         let mut screen = Screen::default();
@@ -3989,7 +4277,7 @@ mod tests {
             key_action(key(KeyCode::Enter), &mut m, &screen),
             Some(Action::ConfirmAccept)
         );
-        let actions = confirm_actions(&json!({"method":"job.ack"}));
+        let actions = confirm_actions(&json!({"method":"job.ack"}), "");
         assert_eq!(actions.len(), 2);
     }
     #[test]
@@ -4029,6 +4317,98 @@ mod tests {
             .iter()
             .any(|(_, a)| a == &Action::EventsClear));
     }
+    #[test]
+    fn recovery_action_only_applies_to_the_selected_unknown_job() {
+        let mut m = Model {
+            page: 4,
+            jobs: vec![
+                json!({"id":"active","state":"running"}),
+                json!({"id":"unknown-a","state":"unknown"}),
+                json!({"id":"done","state":"interrupted"}),
+            ],
+            ..Default::default()
+        };
+        let shortcut = KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        for index in 0..m.jobs.len() {
+            m.index = index;
+            assert_eq!(
+                action_items(&m)
+                    .iter()
+                    .any(|(_, a)| *a == Action::JobRecover),
+                index == 1
+            );
+            assert_eq!(
+                key_action(shortcut, &mut m, &Screen::default()),
+                (index == 1).then_some(Action::JobRecover)
+            );
+        }
+        m.index = 1;
+        m.pending.insert("job.recover".into());
+        assert!(recoverable_job(&m).is_none());
+        assert_eq!(job_status(&m.jobs[2]), ("[!] Abbruch (Exit ?)".into(), BAD));
+    }
+
+    #[test]
+    fn recovery_shows_warning_and_requires_exact_typed_id_for_keyboard_and_mouse() {
+        let mut m = Model::default();
+        let request = json!({"method":"job.recover","id":"123-45"});
+        confirm(&mut m, request.clone());
+        let (terminal, screen) = render(&mut m, 100, 26);
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(text.contains("Auftrag: 123-45"));
+        assert!(text.contains("Abgekoppelte lokale Prozesse und Arbeiten auf Zielsystemen"));
+        assert!(text.contains("Auftrags-ID exakt eingeben"));
+        assert!(screen
+            .hits
+            .iter()
+            .all(|hit| hit.action != Action::ConfirmAccept));
+        assert_eq!(key_action(key(KeyCode::Char('y')), &mut m, &screen), None);
+        assert!(take_confirmation(&mut m).is_none());
+        key_action(
+            KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
+            &mut m,
+            &screen,
+        );
+        for c in "123-46".chars() {
+            assert_eq!(key_action(key(KeyCode::Char(c)), &mut m, &screen), None);
+        }
+        assert!(take_confirmation(&mut m).is_none());
+        key_action(key(KeyCode::Backspace), &mut m, &screen);
+        key_action(key(KeyCode::Char('5')), &mut m, &screen);
+
+        let (_, screen) = render(&mut m, 100, 26);
+        let release = screen
+            .hits
+            .iter()
+            .find(|hit| hit.action == Action::ConfirmAccept)
+            .unwrap();
+        assert_eq!(
+            mouse_action(click(release.rect.x, release.rect.y + 1), &mut m, &screen),
+            Some(Action::ConfirmAccept)
+        );
+        assert_eq!(
+            key_action(key(KeyCode::Enter), &mut m, &screen),
+            Some(Action::Cancel)
+        );
+        key_action(key(KeyCode::Tab), &mut m, &screen);
+        assert_eq!(
+            key_action(key(KeyCode::Enter), &mut m, &screen),
+            Some(Action::ConfirmAccept)
+        );
+        assert_eq!(
+            take_confirmation(&mut m),
+            Some(json!({"method":"job.recover","id":"123-45","confirm":"123-45"}))
+        );
+        confirm(&mut m, request);
+        assert!(take_confirmation(&mut m).is_none());
+    }
+
     #[test]
     fn modal_tab_reaches_every_button_and_shift_tab_returns() {
         let mut m = Model {

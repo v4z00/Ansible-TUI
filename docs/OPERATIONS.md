@@ -36,6 +36,8 @@ With tmux enabled, preview offers foreground and background starts. Use **5** to
 
 In Sessions, **Ctrl+P** enables private output capture and **Ctrl+O** reads it. Capture rotates five files of up to 10 MiB each. Terminal output can contain secrets. **Ctrl+A** acknowledges a finished failure while keeping its technical state, exit code and a timestamp. **Ctrl+L** clears captured logs of a finished job. **Ctrl+W** closes a finished job pane. History has its own **Ctrl+L** to clear structured events. These actions show a preview. They do not remove logs on target hosts. The event history retains up to 10,000 entries and the job list up to 500.
 
+For a job marked **Unklar** (unknown), select it in **Sitzungen** (Sessions) and press **Ctrl+U**, or choose **Sperren freigeben** (release reservations) from **Ctrl+K**. Verify that detached local processes and work on target hosts have stopped. Type the exact job ID shown in the dialog, then select **Sperren freigeben** with **Tab** and **Enter**, or click it. The service checks that the execution lease is free and either the job never started or its recorded local process group is gone. A timeout alone does not release the reservation. Recovery records `job.recovered` and marks the job interrupted with an unknown exit code; it neither stops processes nor retries the job. Older jobs without a verifiable execution lease still require a valid result.
+
 ## Settings and diagnostics
 
 Save preferences under **9**. The local `preferences.json` has mode 0600 and survives upgrades. Saved UI choices take precedence over their initial configuration defaults. Reopen the UI after changing tmux mode. The service uses the project virtual environment and the account's local binary directory where available.

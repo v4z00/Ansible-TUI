@@ -33,12 +33,15 @@ Start a job (explicit operator action)
   local run-job invocation. An unclaimed start expires. With tmux on,
   opening a foreground job selects its returned pane after starting the job.
   Avoid credentials in args; private job files retain the arguments.
-  The service does not automatically retry jobs.
+  The service does not automatically retry jobs. control.start rejects multiple
+  limit options, including mixtures of --limit, -l, and attached forms.
 
 Docker and Compose
   docker.list {host}, docker.stats {host}, docker.inspect {host,container},
   compose.list {host}. These are explicit queries. Container actions are logs,
-  shell, start, stop and restart. Compose uses nano and keeps a private before-image.
+  shell, start, stop and restart. Compose opens a file within the selected host's
+  canonical directory in nano. The service reserves both the host and file
+  before taking the private before-image; cross-host path aliases are rejected.
   Run the relevant deployment command separately after editing.
   docker.discover {force?:bool} starts asynchronous discovery when needed.
   docker.hosts returns hosts[{host,state,loading,containers,at,error}] plus
@@ -69,8 +72,20 @@ Logs and maintenance
   are retained. Acknowledgements survive service restarts.
   job.log.clear {id,confirm:id} removes a finished job's log and rotations.
   job.close {id,confirm:id} closes that finished job's identified pane.
+  job.recover {id,confirm:id} releases a job with no verified result once its
+  start handoff has expired (15 seconds). The coordinator must acquire the
+  execution lease and verify that the job never started or that its recorded
+  local process group no longer exists. Before confirming, check that any
+  detached processes or remote work have also stopped. For example:
+    ansible-tui api '{"method":"job.recover","id":"JOB-ID","confirm":"JOB-ID"}'
+  Recovery records job.recovered and marks the job interrupted with no exit
+  code. It sends no signal and cannot relaunch the job. A timeout, missing
+  pane, failed process check, or lease still held never releases a reservation.
+  Unclaimed direct starts are fenced automatically once the handoff expires
+  and the lease and start marker prove they were not run; job.handoff.expired
+  is recorded. Older jobs without an execution fence still need a valid result.
   events.clear {confirm:"clear-events"} clears events and records the clear.
-  These four operations return {maintenance:true,message:...}. SQLite schema 2
+  These five operations return {maintenance:true,message:...}. SQLite schema 2
   stores acknowledgements in job_acknowledgements. Job results are retained.
 
 tmux

@@ -46,6 +46,9 @@ enum Action {
     Tmux,
     /// TUI im aktuellen Terminal
     Ui,
+    /// Interner Terminal-Waechter
+    #[command(hide = true)]
+    RestoreTerminal,
     /// Tmux-Unterbau erstellen (vom Verwaltungsdienst getrennt)
     Session,
     /// Eigenes Verwaltungsfenster in tmux oeffnen
@@ -61,15 +64,20 @@ enum Action {
     /// Interner begrenzter Ausgabelog-Sink (keine Eingabeaufzeichnung)
     LogSink { path: PathBuf },
 }
-#[tokio::main(worker_threads = 2)]
-async fn main() {
-    if let Err(e) = run().await {
+fn main() {
+    let cli = Cli::parse();
+    let result = if matches!(cli.command, Some(Action::RestoreTerminal)) {
+        ui::restore_terminal_after_exit().context("Terminal-Waechter")
+    } else {
+        run(cli)
+    };
+    if let Err(e) = result {
         eprintln!("Ansible TUI: {e:#}");
         std::process::exit(1)
     }
 }
-async fn run() -> Result<()> {
-    let cli = Cli::parse();
+#[tokio::main(worker_threads = 2)]
+async fn run(cli: Cli) -> Result<()> {
     if matches!(cli.command, Some(Action::Idle)) {
         std::future::pending::<()>().await;
     }
@@ -86,8 +94,10 @@ async fn run() -> Result<()> {
     } = action
     {
         let mut cfg = config::Config::new_project(&project, inventory, docker, tmux)?;
-        if path.exists() {
-            anyhow::bail!("Configuration already exists: {}", path.display());
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) => anyhow::bail!("Configuration already exists: {}", path.display()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error).context("Konfigurationspfad pruefen"),
         }
         cfg.catalog_lang = cfg.initial_language(cli.lang)?;
         runtime::ansible_ready(&cfg).await?;
@@ -104,7 +114,7 @@ async fn run() -> Result<()> {
     }
     let tmux_enabled = || preferences::Preferences::load(&cfg).map(|p| p.tmux_enabled);
     match action {
-        Action::Init { .. } | Action::Idle => unreachable!(),
+        Action::Init { .. } | Action::Idle | Action::RestoreTerminal => unreachable!(),
         Action::Serve => {
             runtime::ansible_ready(&cfg).await?;
             service::serve(cfg, path.canonicalize()?).await?;

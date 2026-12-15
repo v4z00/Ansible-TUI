@@ -2,10 +2,10 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
+    io::Write,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
-use std::{io::Write, os::unix::fs::OpenOptionsExt};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -167,17 +167,18 @@ impl Config {
         })
     }
     pub fn write_new(&self, path: &Path) -> Result<()> {
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            fs::create_dir_all(parent)?;
-        }
-        let mut file = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(path)
-            .context("Neue Konfiguration anlegen (bestehende Datei bleibt erhalten)")?;
-        file.write_all(&serde_json::to_vec_pretty(self)?)?;
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(parent)?;
+        let mut file = tempfile::NamedTempFile::new_in(parent)?;
+        serde_json::to_writer_pretty(&mut file, self)?;
         file.write_all(b"\n")?;
+        file.as_file().sync_all()?;
+        file.persist_noclobber(path)
+            .map_err(|error| error.error)
+            .context("Neue Konfiguration anlegen (bestehende Datei bleibt erhalten)")?;
         Ok(())
     }
     pub fn inventory_path(&self) -> Option<&Path> {
@@ -274,6 +275,51 @@ fn user_dir(variable: &str, fallback: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn write_new_publishes_one_complete_private_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let write = |language: &str| {
+                let config = Config {
+                    catalog_lang: Some(language.into()),
+                    ..Default::default()
+                };
+                barrier.wait();
+                config.write_new(&path).is_ok()
+            };
+            let first = scope.spawn(move || write("de"));
+            let second = scope.spawn(move || write("en"));
+            let (de, en) = (first.join().unwrap(), second.join().unwrap());
+            assert_ne!(de, en);
+            let bytes = fs::read(&path).unwrap();
+            let saved: Config = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(
+                saved.catalog_lang.as_deref(),
+                Some(if de { "de" } else { "en" })
+            );
+            assert!(bytes.ends_with(b"\n"));
+        });
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn write_new_cannot_replace_a_dangling_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let absent = dir.path().join("absent");
+        std::os::unix::fs::symlink(&absent, &path).unwrap();
+        assert!(Config::default().write_new(&path).is_err());
+        assert_eq!(fs::read_link(path).unwrap(), absent);
+        assert!(!absent.exists());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
     #[test]
     fn project_venv_is_found_without_changing_parent_path() {
         let dir = tempfile::tempdir().unwrap();
