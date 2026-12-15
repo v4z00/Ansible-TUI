@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 
-def wait(fn, timeout=15):
+def wait(fn, timeout=15, *, description='Ansible TUI'):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         try:
@@ -28,7 +28,7 @@ def wait(fn, timeout=15):
         except (OSError, ConnectionError, KeyError):
             pass
         time.sleep(0.05)
-    raise AssertionError('Zeitlimit')
+    raise AssertionError(f'Zeitlimit: {description}')
 
 
 def main():
@@ -235,6 +235,12 @@ def main():
             foreground = wait(lambda: row if (row := api('jobs.list')[0])['pane'] else None)
             wait(lambda: mux('display-message', '-p', '-t', 'ansible-tui', '#{pane_id}').strip() == foreground['pane'])
             assert foreground['label'] == 'Ansible slow'
+            # A selected pane can still be launching its command. Ctrl+C sent
+            # before the workload starts cannot interrupt it.
+            wait(
+                lambda: 'HEARTBEAT' in mux('capture-pane', '-p', '-t', foreground['pane']),
+                description='Vordergrundauftrag hat noch keinen HEARTBEAT ausgegeben',
+            )
             sidebar = mux('show-options', '-v', '-t', 'ansible-tui', 'status-right').strip()
             assert 'Zur Verwaltung: Ctrl+B dann w' in mux('display-message', '-p', '-t', foreground['pane'], sidebar)
             assert not mux('display-message', '-p', '-t', ui2, sidebar).strip()
@@ -243,7 +249,22 @@ def main():
             wait(lambda: 'Verwaltung' not in mux('list-windows', '-t', 'ansible-tui', '-F', '#{window_name}'))
             assert mux('display-message', '-p', '-t', foreground['pane'], '#{pane_dead}').strip() == '0'
             api('job.stop', id=foreground['id'], confirm=foreground['id'])
-            wait(lambda: 'ansible-tui' not in mux('list-sessions', '-F', '#{session_name}').splitlines())
+            try:
+                wait(
+                    lambda: 'ansible-tui' not in mux('list-sessions', '-F', '#{session_name}').splitlines(),
+                    description='Ansible-TUI-Sitzung nach job.stop noch vorhanden',
+                )
+            except AssertionError as error:
+                with contextlib.suppress(RuntimeError, OSError):
+                    job = next((row for row in api('jobs.list') if row['id'] == foreground['id']), None)
+                    error.add_note(f'Vordergrundauftrag: {job!r}')
+                with contextlib.suppress(subprocess.CalledProcessError):
+                    panes = mux('list-panes', '-s', '-t', '=ansible-tui', '-F', '#{pane_id} dead=#{pane_dead}')
+                    sessions = mux('list-sessions', '-F', '#{session_name} attached=#{session_attached}')
+                    error.add_note(
+                        f'tmux-Sitzungen: {sessions.splitlines()!r}; Ansible-TUI-Panes: {panes.splitlines()!r}'
+                    )
+                raise
             print(
                 'PASS: Startmodus per echter TUI-Vorschau/Tab/Enter: Hintergrund belaesst UI, '
                 'Vordergrund oeffnet den neuen Auftrag; danach automatisch aufgeraeumt'

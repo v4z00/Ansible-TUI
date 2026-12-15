@@ -154,7 +154,7 @@
       "mode": "0755"
     },
     "tests/lifecycle.py": {
-      "sha256": "3d964828e4330218492f0a57668e5857b54a11dabbe7bb9555fa458d0bb2b124",
+      "sha256": "4ab0706cdda093a72ad77f33be5cff2c55f22c1403f1baf00beaab7b1ef3f462",
       "mode": "0644"
     },
     "tests/standalone.py": {
