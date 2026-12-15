@@ -135,7 +135,8 @@ fn terminal_is_restored_on_quit_signals_and_abort() {
                     &mut slave,
                     std::ptr::null_mut(),
                     std::ptr::null_mut(),
-                    &mut size,
+                    // Darwin takes a mutable pointer; Linux takes a const pointer.
+                    std::ptr::addr_of_mut!(size),
                 )
             },
             0
