@@ -20,7 +20,7 @@ use std::{
     fs::File,
     io::{self, IsTerminal, Read, Write},
     os::{
-        fd::{AsFd, OwnedFd},
+        fd::{AsFd, AsRawFd, OwnedFd},
         unix::{net::UnixStream, process::CommandExt},
     },
     process::{Child, Command, Stdio},
@@ -2247,6 +2247,56 @@ fn restore_terminal(
     raw.and(mouse).and(screen).and(cursor)
 }
 
+fn terminal_disconnected(input: &OwnedFd) -> io::Result<bool> {
+    // Darwin needs read/write interest to report a PTY hangup.
+    let mut tty = [
+        (input.as_raw_fd(), libc::POLLIN),
+        (io::stdout().as_raw_fd(), libc::POLLOUT),
+    ]
+    .map(|(fd, events)| libc::pollfd {
+        fd,
+        events,
+        revents: 0,
+    });
+    let ready = unsafe { libc::poll(tty.as_mut_ptr(), tty.len() as libc::nfds_t, 0) };
+    if ready < 0 {
+        let error = io::Error::last_os_error();
+        return if error.kind() == io::ErrorKind::Interrupted {
+            Ok(false)
+        } else {
+            Err(error)
+        };
+    }
+    Ok(tty
+        .iter()
+        .any(|fd| fd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0))
+}
+
+type EventReply = tokio::sync::oneshot::Sender<io::Result<Option<Event>>>;
+
+fn terminal_event_reader() -> io::Result<std::sync::mpsc::Sender<EventReply>> {
+    let (request, requests) = std::sync::mpsc::channel::<EventReply>();
+    // Crossterm can stick in its synchronous read on PTY EOF. Keep this thread
+    // independent of runtime shutdown, and only read when the UI owns the terminal.
+    std::thread::Builder::new()
+        .name("terminal-input".into())
+        .spawn(move || {
+            for reply in requests {
+                let result = event::poll(Duration::from_millis(60)).and_then(|ready| {
+                    if ready {
+                        event::read().map(Some)
+                    } else {
+                        Ok(None)
+                    }
+                });
+                if reply.send(result).is_err() {
+                    break;
+                }
+            }
+        })?;
+    Ok(request)
+}
+
 // Keep a copy of the original tty state in a separate process. Its control
 // socket closes even on abort or SIGKILL, when Drop cannot run.
 struct TerminalWatch {
@@ -2255,16 +2305,11 @@ struct TerminalWatch {
 }
 
 impl TerminalWatch {
-    fn start() -> Result<Self> {
+    fn start(input: OwnedFd) -> Result<Self> {
         anyhow::ensure!(
             io::stdout().is_terminal(),
             "TUI braucht ein Ausgabeterminal"
         );
-        let input = if io::stdin().is_terminal() {
-            io::stdin().as_fd().try_clone_to_owned()?
-        } else {
-            File::open("/dev/tty")?.into()
-        };
         let (control, peer) = UnixStream::pair()?;
         let mut command = Command::new(std::env::current_exe()?);
         command
@@ -4058,9 +4103,14 @@ pub async fn run(cfg: Config, config_path: std::path::PathBuf) -> Result<()> {
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut quit = signal(SignalKind::quit())?;
     let mut terminate = signal(SignalKind::terminate())?;
+    let input = if io::stdin().is_terminal() {
+        io::stdin().as_fd().try_clone_to_owned()?
+    } else {
+        File::open("/dev/tty")?.into()
+    };
     let foreground = AtomicBool::new(false);
     let mut mode = TerminalMode {
-        watch: TerminalWatch::start().context("Terminal-Waechter starten")?,
+        watch: TerminalWatch::start(input.try_clone()?).context("Terminal-Waechter starten")?,
         state: TerminalState::Restored,
         foreground: &foreground,
     };
@@ -4068,6 +4118,16 @@ pub async fn run(cfg: Config, config_path: std::path::PathBuf) -> Result<()> {
     let result = async {
         mode.enter()?;
         let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+        let events = terminal_event_reader()?;
+        let disconnect = async {
+            let mut tick = tokio::time::interval(Duration::from_millis(60));
+            loop {
+                tick.tick().await;
+                if terminal_disconnected(&input)? {
+                    return Ok::<(), io::Error>(());
+                }
+            }
+        };
         let interrupt_ui = async {
             loop {
                 interrupt.recv().await;
@@ -4080,19 +4140,26 @@ pub async fn run(cfg: Config, config_path: std::path::PathBuf) -> Result<()> {
         let number = tokio::select! {
             biased;
             _ = hangup.recv() => libc::SIGHUP,
+            result = disconnect => { result?; libc::SIGHUP },
             _ = terminate.recv() => libc::SIGTERM,
             _ = quit.recv() => libc::SIGQUIT,
             _ = interrupt_ui => libc::SIGINT,
-            result = event_loop(&cfg, &tx, &mut rx, &mut m, &mut terminal, &mut mode) => return result,
+            result = event_loop(&cfg, &tx, &mut rx, &mut m, &mut terminal, &mut mode, &events) => return result,
         };
         interrupted = Some(number);
         Ok(())
     }.await;
+    // Drawing or a signal can notice the closed PTY before the disconnect timer.
+    let disconnected = terminal_disconnected(&input).unwrap_or(false);
     let restore = mode.restore();
     drop(mode);
     // Ctrl+Q/error returns the attached client to its calling terminal before
     // remain-on-exit=off closes this UI window. Never select a dead Shell pane.
     let leave = crate::runtime::leave_ui(&cfg).await;
+    if disconnected {
+        // A revoked tty cannot accept restoration or diagnostics.
+        std::process::exit(128 + libc::SIGHUP);
+    }
     result.and(restore).and(leave)?;
     if let Some(number) = interrupted {
         std::process::exit(128 + number);
@@ -4106,6 +4173,7 @@ async fn event_loop(
     m: &mut Model,
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     mode: &mut TerminalMode<'_>,
+    events: &std::sync::mpsc::Sender<EventReply>,
 ) -> Result<()> {
     let mut last = Instant::now();
     let mut docker_tick = Instant::now() - Duration::from_secs(2);
@@ -4176,12 +4244,13 @@ async fn event_loop(
         }
         let mut screen = Screen::default();
         terminal.draw(|f| screen = draw(f, m, cfg))?;
-        if !event::poll(Duration::from_millis(60))? {
-            tokio::task::yield_now().await;
+        let (reply, event) = tokio::sync::oneshot::channel();
+        events.send(reply).context("Terminal-Eingabe beendet")?;
+        let Some(event) = event.await.context("Terminal-Eingabe beendet")?? else {
             continue;
-        }
+        };
         m.last_user_input = Some(Instant::now());
-        let action = match event::read()? {
+        let action = match event {
             Event::Key(key) => key_action(key, m, &screen),
             Event::Mouse(ev) => mouse_action(ev, m, &screen),
             _ => None,

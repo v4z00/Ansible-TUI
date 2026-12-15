@@ -134,7 +134,7 @@
       "mode": "0644"
     },
     "src/ui.rs": {
-      "sha256": "1457ed95f29810c89d6c8cbd96440a64ffa86a19323871a60158ca0c423c036e",
+      "sha256": "ad773473b9bd35c79dd73c2039992052dda236d02e0b2c84546f577ebdd434c9",
       "mode": "0644"
     },
     "tests/ansible_adapter.py": {
@@ -158,11 +158,11 @@
       "mode": "0644"
     },
     "tests/standalone.py": {
-      "sha256": "a83c2d2b856caae1d856719ffb3945f52cb974d67ace9f54a8af1c8caf773db0",
+      "sha256": "2b0d7a5bb455b304459a254312ef5be00383ef17e37fae4bb235d7aef19a58f6",
       "mode": "0644"
     },
     "tests/terminal.rs": {
-      "sha256": "6381b4be695e5a329612b99b72922cca03c5115c7a8c8200c2b4ba222296f235",
+      "sha256": "967b72800bd674f109e162dedcebc59ddd6ea1369c64aa5931b9d67fe41cabb8",
       "mode": "0644"
     }
   }
