@@ -6,6 +6,8 @@
 
 I use this terminal interface to pick an Ansible operation, check which hosts it will touch and find the result afterwards. It works with a regular Ansible project. On an [Ansible-Allgm controller](https://github.com/v4z00/Ansible-Allgm) it also reads the registered commands, their descriptions and the fields for each form.
 
+**[Debian quick install](INSTALL.md)** · Anonymous GitHub download, signed release setup, update and rollback.
+
 ## A first run
 
 Open **Ansible** with **2**. In a standalone project, choose a playbook, select an inventory limit if needed and review the check-mode preview. On an Allgm controller, choose a command and press **Ctrl+D** to read its description before opening the form. The [screen and keyboard guide](descriptions/oberflaeche.md) shows where the list, preview and actions appear.
@@ -18,7 +20,7 @@ Open **Ansible** with **2**. In a standalone project, choose a playbook, select 
 
 ## Install and use
 
-Follow the [Debian installation guide](descriptions/installation.md) to build the release, point it at your project and start the local service. In a second terminal, run `ansible-tui`. For English descriptions, use `ansible-tui --lang en ui`. Some interface labels are in German; the screen guide shows them as they appear.
+Follow [INSTALL.md](INSTALL.md) to build a signed release and point it at your project. To start the local service, see the [operator guide](docs/OPERATIONS.md). In a second terminal, run `ansible-tui`. For English descriptions, use `ansible-tui --lang en ui`. Some interface labels are in German; the screen guide shows them as they appear.
 
 [Operator guide](docs/OPERATIONS.md) · [Local API](API.txt) · [Build and test](descriptions/entwicklung.txt) · [Changelog](CHANGELOG.txt)
 
