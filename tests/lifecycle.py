@@ -271,6 +271,18 @@ def main():
                         f'tmux-Sitzungen: {sessions.splitlines()!r}; Ansible-TUI-Panes: {panes.splitlines()!r}'
                     )
                 raise
+            # A split created in the idle window before the first snapshot is foreign
+            # work. Only the original idle pane may be retired with the session.
+            subprocess.run([*cmd, 'session'], check=True)
+            split = mux('split-window', '-d', '-P', '-F', '#{pane_id}', '-t', 'ansible-tui:Bereit', 'sleep 60').strip()
+            time.sleep(10)
+            assert mux('display-message', '-p', '-t', split, '#{pane_dead}').strip() == '0'
+            mux('kill-pane', '-t', split)
+            wait(
+                lambda: 'ansible-tui' not in mux('list-sessions', '-F', '#{session_name}').splitlines(),
+                description='Reine Idle-Sitzung nicht aufgeraeumt',
+            )
+            print('PASS: Fremder Split im Idle-Fenster bleibt erhalten; reine Idle-Sitzung wird aufgeraeumt')
             print(
                 'PASS: Startmodus per echter TUI-Vorschau/Tab/Enter: Hintergrund belaesst UI, '
                 'Vordergrund oeffnet den neuen Auftrag; danach automatisch aufgeraeumt'

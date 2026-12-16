@@ -2679,6 +2679,7 @@ async fn execute_action(
                     (a == Action::ConfirmForeground || req["direct"] == true) && starts_job(&req);
                 if foreground {
                     req["terminal"] = json!(true);
+                    req["runner_protocol"] = json!(crate::runtime::RUNNER_PROTOCOL);
                 }
                 send(
                     m,

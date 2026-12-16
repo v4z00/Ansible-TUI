@@ -564,10 +564,10 @@ impl State {
         kind: &str,
         argv: Vec<String>,
         resources: Vec<String>,
-        terminal: bool,
+        runner: Option<u64>,
     ) -> Result<Value> {
         let _guard = self.gate.lock().await;
-        self.launch_locked(label, kind, argv, resources, terminal, None)
+        self.launch_locked(label, kind, argv, resources, runner, None)
             .await
     }
 
@@ -577,7 +577,7 @@ impl State {
         kind: &str,
         argv: Vec<String>,
         resources: Vec<String>,
-        terminal: bool,
+        runner: Option<u64>,
         compose_source: Option<&Path>,
     ) -> Result<Value> {
         let jobs = self.database(|db| active_jobs(db)).await?;
@@ -598,8 +598,14 @@ impl State {
         }
         let direct = !self.preferences.lock().unwrap().tmux_enabled;
         anyhow::ensure!(
-            !direct || terminal,
+            !direct || runner.is_some(),
             "Ohne tmux bitte den Auftrag im Vordergrund der TUI starten"
+        );
+        // A client left open during an update would run the job with its own,
+        // older binary. Refuse it before reserving anything.
+        anyhow::ensure!(
+            !direct || runner == Some(runtime::RUNNER_PROTOCOL),
+            "Ansible TUI wurde aktualisiert. Diese Oberflaeche schliessen und neu oeffnen, dann den Auftrag erneut starten"
         );
         if !direct {
             runtime::session(&self.cfg).await?;
@@ -699,7 +705,8 @@ impl State {
     }
     pub async fn request(self: &Arc<Self>, r: Value) -> Result<Value> {
         let method = r["method"].as_str().unwrap_or("");
-        let terminal = r["terminal"] == true;
+        let runner =
+            (r["terminal"] == true).then(|| r["runner_protocol"].as_u64().unwrap_or_default());
         {
             let flags = self.preferences.lock().unwrap();
             anyhow::ensure!(
@@ -1105,7 +1112,7 @@ impl State {
                     "control",
                     argv,
                     vec!["project".into()],
-                    terminal,
+                    runner,
                 )
                 .await
             }
@@ -1175,14 +1182,14 @@ impl State {
                     "control",
                     argv,
                     resources,
-                    terminal,
+                    runner,
                 )
                 .await
             }
             "ssh.start" => {
                 let h = self.host(r["host"].as_str().context("Host fehlt")?)?;
                 let argv = runtime::ssh_argv(&self.cfg, &h, true, &[])?;
-                self.launch(format!("SSH {}", h.name), "ssh", argv, vec![], terminal)
+                self.launch(format!("SSH {}", h.name), "ssh", argv, vec![], runner)
                     .await
             }
             "tunnel.start" => {
@@ -1218,7 +1225,7 @@ impl State {
                     "tunnel",
                     argv,
                     vec![],
-                    terminal,
+                    runner,
                 )
                 .await
             }
@@ -1302,7 +1309,7 @@ impl State {
                     "editor",
                     vec!["nano".into(), filename.to_string()],
                     resources,
-                    terminal,
+                    runner,
                     Some(&path),
                 )
                 .await
@@ -1345,7 +1352,7 @@ impl State {
                     "docker",
                     argv,
                     resources,
-                    terminal,
+                    runner,
                 )
                 .await
             }
@@ -1590,7 +1597,7 @@ mod tests {
                 "test",
                 vec![],
                 vec!["host:test".into()],
-                false,
+                None,
             )
             .await
             .unwrap_err();
@@ -1621,7 +1628,10 @@ mod tests {
             extra: vec![],
             issue: None,
         });
-        let edit = |file| json!({"method":"compose.edit","file":file,"terminal":true});
+        let edit = |file| {
+            json!({"method":"compose.edit","file":file,"terminal":true,
+            "runner_protocol":runtime::RUNNER_PROTOCOL})
+        };
         let job = state.request(edit("demo/alias.yml")).await.unwrap();
         let id = job["id"].as_str().unwrap();
         let spec = load_spec(&state.job_path(id)).unwrap().unwrap();
@@ -1694,7 +1704,7 @@ mod tests {
                 "test",
                 vec!["/usr/bin/true".into()],
                 vec!["host:test".into()],
-                true,
+                Some(runtime::RUNNER_PROTOCOL),
             )
             .await
     }
@@ -1885,7 +1895,7 @@ mod tests {
             (
                 format!("ansible-tui|%4|0||1||next [{id}]\n"),
                 true,
-                "Kein Terminal",
+                "ohne erwartete Auftragskennung",
             ),
             (
                 format!("ansible-tui|%4|0||1|other|next [{id}]\n"),
@@ -2016,6 +2026,99 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn outdated_clients_cannot_start_or_run_foreground_jobs() {
+        #[derive(serde::Deserialize)]
+        #[allow(dead_code)]
+        struct RunnerBefore034 {
+            id: String,
+            cwd: PathBuf,
+            argv: Vec<String>,
+            #[serde(default)]
+            direct: bool,
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let state = state(temp.path());
+        for runner in [Some(0), Some(runtime::RUNNER_PROTOCOL - 1)] {
+            let error = state
+                .launch("old".into(), "test", vec![], vec!["project".into()], runner)
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("neu oeffnen"));
+        }
+        assert!(active_jobs(&state.db.lock().unwrap()).unwrap().is_empty());
+        assert_eq!(fs::read_dir(temp.path().join("jobs")).unwrap().count(), 0);
+
+        let job = start(&state).await.unwrap();
+        let path = PathBuf::from(job["direct_path"].as_str().unwrap());
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(serde_json::from_str::<RunnerBefore034>(&text).is_err());
+        assert_eq!(runtime::run_job(&path, &state.cfg).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn pane_actions_need_a_job_id_or_a_matching_older_specification() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, fake) = tmux_state(temp.path());
+        let path = state.job_path("job");
+        let spec = |id: &str, marked: bool| {
+            json!({"id":id,"cwd":temp.path(),"argv":["true"],"pane_marked":marked}).to_string()
+        };
+        let set_state = |job_state: &str| {
+            let db = state.db.lock().unwrap();
+            db.set_job("job", job_state, Some("%4"), None).unwrap();
+        };
+        state
+            .db
+            .lock()
+            .unwrap()
+            .add_job("job", "job", "test")
+            .unwrap();
+        let request = |method: &str| json!({"method":method,"id":"job","confirm":"job"});
+
+        for content in [
+            None,
+            Some("{".to_string()),
+            Some(spec("other", false)),
+            Some(spec("job", true)),
+        ] {
+            match &content {
+                Some(text) => fs::write(&path, text).unwrap(),
+                None => assert!(!path.exists()),
+            }
+            fake.panes("ansible-tui|%4|0||1||job [job]\n");
+            set_state("running");
+            for method in ["job.stop", "job.capture"] {
+                let error = state.request(request(method)).await.unwrap_err();
+                assert!(error.to_string().contains("Auftragskennung"), "{error}");
+            }
+            fake.panes("ansible-tui|%4|1|0|1||job [job]\n");
+            set_state("failed");
+            assert!(state.request(request("job.close")).await.is_err());
+        }
+        // A read error is not the same as an older specification either.
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        fake.panes("ansible-tui|%4|0||1||job [job]\n");
+        set_state("running");
+        assert!(state.request(request("job.stop")).await.is_err());
+        assert_eq!(fake.calls("pipe-pane"), 0);
+        fake.assert_no_signal();
+
+        // The pane option proves the identity without the file.
+        fake.panes("ansible-tui|%4|0||1|job|job [job]\n");
+        state.request(request("job.stop")).await.unwrap();
+        assert_eq!(fake.calls("send-keys"), 1);
+        // A readable older specification keeps its job controllable.
+        fs::remove_dir(&path).unwrap();
+        fs::write(&path, spec("job", false)).unwrap();
+        fake.panes("ansible-tui|%4|0||||job [job]\n");
+        assert!(state.request(request("job.stop")).await.is_err());
+        fake.panes("ansible-tui|%4|0||1||job [job]\n");
+        state.request(request("job.stop")).await.unwrap();
+        assert_eq!(fake.calls("send-keys"), 2);
+    }
+
+    #[tokio::test]
     async fn session_cleanup_identifies_old_panes_beyond_the_history_limit() {
         let temp = tempfile::tempdir().unwrap();
         let (state, fake) = tmux_state(temp.path());
@@ -2034,6 +2137,11 @@ mod tests {
                 .and_then(|job| job["pane"].as_str().map(str::to_string)))
         };
         for panes in [
+            // A split inherits window options, but is not the idle pane itself.
+            "1|%0|0|1|%0|Bereit\n1|%1|0|1||Bereit\n",
+            "1|%0|0|1|%0|Bereit\n1|%1|0|1|%0|Bereit\n",
+            // Sessions from older versions carry no pane identity.
+            "1|%0|0|1||Bereit\n",
             "1|%9|1|||old [old]\n",
             "1|%4|1|||foreign\n",
             "1|%4|0|1||old [old]\n",
@@ -2044,7 +2152,7 @@ mod tests {
                 .unwrap();
             assert_eq!(fake.calls("if-shell"), 0, "{panes}");
         }
-        fake.panes("1|%4|1|||old [old]\n");
+        fake.panes("1|%0|0|1|%0|Bereit\n1|%4|1|||old [old]\n");
         runtime::cleanup_session(&state.cfg, recorded)
             .await
             .unwrap();

@@ -29,7 +29,9 @@ Start a job (explicit operator action)
 
   Standalone playbooks must exist in the catalog. check enables --check, limit
   sets --limit and inventory comes from project configuration. With tmux off,
-  send terminal:true. The reply supplies id and direct_path for a one-time
+  send terminal:true and runner_protocol:2. The protocol states that the client
+  runs the job with ansible-tui 0.3.4 or later. Other clients are refused before
+  anything is reserved. The reply supplies id and direct_path for a one-time
   local run-job invocation. An unclaimed start expires. With tmux on,
   opening a foreground job selects its returned pane after starting the job.
   Avoid credentials in args; private job files retain the arguments.

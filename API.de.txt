@@ -124,7 +124,9 @@ Dienst beendet nur die Ansible-TUI-Sitzung ohne aktive/unklare Jobs, UI oder Cli
 
 ERWEITERUNG 0.2.0
 settings.get/update: docker_enabled, tmux_enabled und ssh_enabled.
-Bei ausgeschaltetem tmux verlangt die Auftrags-API terminal:true und liefert
+Bei ausgeschaltetem tmux verlangt die Auftrags-API terminal:true und
+runner_protocol:2 (run-job ab ansible-tui 0.3.4). Andere Clients werden vor jeder
+Reservierung abgelehnt. Die API liefert
 {id,direct_path}. Die TUI fuehrt diese vorbereitete Auftragsdatei im lokalen
 Terminal ueber run-job einmal aus. Ein nachweislich nicht übernommener Start
  wird nach der Startfrist gesperrt und protokolliert (job.handoff.expired).

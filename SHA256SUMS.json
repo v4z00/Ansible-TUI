@@ -30,19 +30,19 @@
       "mode": "0644"
     },
     "API.de.txt": {
-      "sha256": "59540f1063134618942e5571a455311be72f4c3ffa733214041d9bc64799afae",
+      "sha256": "7c2d3edc17d0b894f19c2c6852a9cda2e27d92d65d354d5727ba0eec0e685c3b",
       "mode": "0644"
     },
     "API.txt": {
-      "sha256": "e031a596b936a55f97c0b3616e16259c90acdec604bf694e274b34f382c1ad3f",
+      "sha256": "0b9d1caef81497b757dadbd21014f5fc1536cdb1c93cf575eb409ac98c50e532",
       "mode": "0644"
     },
     "CHANGELOG.de.txt": {
-      "sha256": "f2d5832ba655c41c3cb5656b437faaaf3e2d4ac6958744d5921eea71f3e22316",
+      "sha256": "d3bd1049a5360dd45819dc4ba52a79072fde46566ca8834f060d724327d064ad",
       "mode": "0644"
     },
     "CHANGELOG.txt": {
-      "sha256": "b7b539e1e517ff07b2145edc38eb37f2d7f4bfc0be83b2dcbc3976ad67e51a4b",
+      "sha256": "e871cb1f2d27f5efd527a9a96ad626f8a4be9b6e2e7630f992bd8e2ef10f95a8",
       "mode": "0644"
     },
     "Cargo.lock": {
@@ -78,7 +78,7 @@
       "mode": "0644"
     },
     "descriptions/installation.md": {
-      "sha256": "551ae5c99339faf3efe765728d1fd4c3fb296265a99fefbb53a8c92ae1a8ff97",
+      "sha256": "75a4d0c69fca3936c365b819e478af48636138b3b3ab8d7f931d9f59ad4c8146",
       "mode": "0644"
     },
     "descriptions/oberflaeche.md": {
@@ -126,15 +126,15 @@
       "mode": "0644"
     },
     "src/runtime.rs": {
-      "sha256": "47adde8e056259ce988de7df60d38b1f1979f9e2ca9cf261f615d9b9b7e9fe36",
+      "sha256": "1a4450ef2de69daeaa5f4745f50d69a1425feac98182fb26a9748b346c7a27b9",
       "mode": "0644"
     },
     "src/service.rs": {
-      "sha256": "dfb93f581c73c238ef57d0e572ea36127e9f3d1e7a6dced27da1f533c6533070",
+      "sha256": "6da205e5f28c2587ebf181fd1e356fc77116cdd723495f05e8e0a3ef59df5bf8",
       "mode": "0644"
     },
     "src/ui.rs": {
-      "sha256": "43e9d06ecd68b1fe5cea4b499d0552cfba3a0cf7e04ea3d4006b9fdd690b220d",
+      "sha256": "2d79a208ca96dc16293357d357cab8e3e02a15cd16d56bd4c1a2724c2e6c5559",
       "mode": "0644"
     },
     "tests/ansible_adapter.py": {
@@ -154,7 +154,7 @@
       "mode": "0755"
     },
     "tests/lifecycle.py": {
-      "sha256": "aa3ebc24d8274007c58bbe79ed958a1058ad034345ddb4a3afb3feb3dfaede0a",
+      "sha256": "741121b142eb34a090d8e12fbfdcaf15f1642257fe8f729e7dd2069d75acf6f4",
       "mode": "0644"
     },
     "tests/standalone.py": {

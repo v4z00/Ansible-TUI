@@ -124,19 +124,30 @@ fn parse_job_pane(line: &str) -> Option<JobPane> {
     })
 }
 impl JobPane {
-    /// New jobs carry their ID as a pane option. Window names alone only
-    /// identify jobs started before that option existed.
-    fn belongs_to(&self, id: &str, marked: bool) -> bool {
+    fn names(&self, id: &str) -> bool {
         self.window.ends_with(&format!(" [{id}]"))
-            && (self.job == id || (!marked && self.job.is_empty()))
     }
-}
-fn pane_is_marked(cfg: &Config, id: &str) -> bool {
-    read_job_file(&cfg.state.join("jobs").join(format!("{id}.json")))
-        .ok()
-        .flatten()
-        .and_then(|text| serde_json::from_str::<JobSpec>(&text).ok())
-        .is_some_and(|spec| spec.pane_marked)
+    /// New jobs carry their ID as a pane option. The window name only
+    /// identifies a job whose readable specification predates that option.
+    fn verify_owner(&self, cfg: &Config, id: &str) -> Result<()> {
+        anyhow::ensure!(
+            self.names(id) && (self.job == id || self.job.is_empty()),
+            "Terminal gehoert nicht zum ausgewaehlten Auftrag"
+        );
+        anyhow::ensure!(self.owned, "Terminal nicht als eigenes markiert");
+        if self.job.is_empty() {
+            let path = cfg.state.join("jobs").join(format!("{id}.json"));
+            let spec: JobSpec = read_job_file(&path)
+                .and_then(|text| text.context("Datei fehlt"))
+                .and_then(|text| Ok(serde_json::from_str(&text)?))
+                .context("Terminal ohne Auftragskennung und Auftragsdatei nicht pruefbar")?;
+            anyhow::ensure!(
+                spec.id == id && !spec.pane_marked,
+                "Terminal ohne erwartete Auftragskennung"
+            );
+        }
+        Ok(())
+    }
 }
 pub async fn job_terminal(cfg: &Config, pane: &str, id: &str) -> Result<(bool, Option<i32>)> {
     let mut command = tmux(cfg);
@@ -145,8 +156,9 @@ pub async fn job_terminal(cfg: &Config, pane: &str, id: &str) -> Result<(bool, O
         .await
         .context("Auftragsterminal ist nicht mehr erreichbar")?;
     let found = parse_job_pane(&result)
-        .filter(|found| found.id == pane && found.belongs_to(id, pane_is_marked(cfg, id)))
+        .filter(|found| found.id == pane)
         .context("Terminal gehoert nicht zum ausgewaehlten Auftrag")?;
+    found.verify_owner(cfg, id)?;
     Ok((found.dead, found.code))
 }
 async fn job_panes(cfg: &Config) -> Result<Vec<JobPane>> {
@@ -161,16 +173,18 @@ async fn job_panes(cfg: &Config) -> Result<Vec<JobPane>> {
 }
 /// Find the one live pane of a job. The error names why no pane was assigned.
 pub async fn find_job_pane(cfg: &Config, id: &str) -> Result<String> {
-    let marked = pane_is_marked(cfg, id);
     let panes = job_panes(cfg).await?;
-    let mut matching = panes.iter().filter(|pane| pane.belongs_to(id, marked));
-    match (matching.next(), matching.next()) {
-        (Some(_), Some(_)) => bail!("Mehrere Terminals passen zum Auftrag"),
+    let mut matching = panes
+        .iter()
+        .filter(|pane| pane.names(id) && (pane.job == id || pane.job.is_empty()));
+    let pane = match (matching.next(), matching.next()) {
+        (Some(pane), None) => pane,
         (None, _) => bail!("Kein Terminal mit passender Auftragskennung gefunden"),
-        (Some(pane), None) if pane.dead => bail!("Auftragsterminal beendet, Ergebnis fehlt"),
-        (Some(pane), None) if !pane.owned => bail!("Terminal nicht als eigenes markiert"),
-        (Some(pane), None) => Ok(pane.id.clone()),
-    }
+        _ => bail!("Mehrere Terminals passen zum Auftrag"),
+    };
+    pane.verify_owner(cfg, id)?;
+    anyhow::ensure!(!pane.dead, "Auftragsterminal beendet, Ergebnis fehlt");
+    Ok(pane.id.clone())
 }
 /// Jobs without an execution lease: require a readable pane list in which
 /// neither a matching window nor the recorded pane can still run the job.
@@ -203,6 +217,8 @@ pub async fn tmux_ready(cfg: &Config) -> Result<()> {
         .context("tmux-Sitzung fehlt. Mit ansible-tui eine Verwaltung oeffnen.")?;
     Ok(())
 }
+const ANCHOR: &str = "@mjh_anchor_pane";
+
 pub async fn session(cfg: &Config) -> Result<()> {
     if let Some(parent) = cfg.tmux_socket.parent() {
         std::fs::create_dir_all(parent)?;
@@ -217,6 +233,9 @@ pub async fn session(cfg: &Config) -> Result<()> {
     c.args([
         "new-session",
         "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
         "-s",
         "ansible-tui",
         "-n",
@@ -228,7 +247,11 @@ pub async fn session(cfg: &Config) -> Result<()> {
         std::env::current_exe()?.display().to_string(),
         "idle".into(),
     ]));
-    output(c, 5).await?;
+    let anchor = output(c, 5).await?.trim().to_string();
+    let mut mark = tmux(cfg);
+    // Splits inherit window options. Name the one idle pane on itself.
+    mark.args(["set-option", "-p", "-t", &anchor, ANCHOR, &anchor]);
+    output(mark, 5).await?;
     for args in [
         ["set-option", "-t", "ansible-tui", "mouse", "on"],
         [
@@ -236,13 +259,6 @@ pub async fn session(cfg: &Config) -> Result<()> {
             "-t",
             "ansible-tui:Bereit",
             "@mjh_owned",
-            "1",
-        ],
-        [
-            "set-window-option",
-            "-t",
-            "ansible-tui:Bereit",
-            "@mjh_anchor",
             "1",
         ],
         [
@@ -363,7 +379,7 @@ pub async fn cleanup_session(
         "-t",
         "=ansible-tui",
         "-F",
-        "#{session_created}|#{pane_id}|#{pane_dead}|#{@mjh_owned}|#{@mjh_anchor}|#{window_name}",
+        "#{session_created}|#{pane_id}|#{pane_dead}|#{@mjh_owned}|#{@mjh_anchor_pane}|#{window_name}",
     ]);
     let Ok(text) = output(panes, 3).await else {
         return Ok(());
@@ -391,7 +407,7 @@ pub async fn cleanup_session(
         }
         snapshot.push_str(&format!("{pane}={dead}|"));
         created = born.to_string();
-        if *anchor == "1" {
+        if anchor == pane {
             continue;
         }
         let known = match name
@@ -674,10 +690,17 @@ pub fn valid_object(id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Contract between the coordinator and the binary that runs a foreground job.
+/// Version 2 takes the execution lease and honors start and recovery markers.
+pub const RUNNER_PROTOCOL: u64 = 2;
+
 #[derive(Serialize, Deserialize)]
 pub struct JobSpec {
     pub id: String,
     pub cwd: std::path::PathBuf,
+    // Runners up to 0.3.3 require `argv` and ignore the execution lease. The
+    // renamed field makes them refuse the job instead of running it unfenced.
+    #[serde(rename = "command", alias = "argv")]
     pub argv: Vec<String>,
     #[serde(default)]
     pub direct: bool,
