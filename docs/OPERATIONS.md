@@ -1,6 +1,19 @@
+🇬🇧 [English](OPERATIONS.md) | 🇩🇪 [Deutsch](BETRIEB.md)
+
 # Operating Ansible TUI
 
-[Deutsch](BETRIEB.txt) · [Installation](../descriptions/installation.md) · [Screen layout](../descriptions/oberflaeche.md) · [Local API](../API.txt)
+[README](../README.md) · [Installation](../INSTALL.md)
+
+## Contents
+
+- [Navigate a session](#navigate-a-session)
+- [Preview a command](#preview-a-command)
+- [Inventory and Docker](#inventory-and-docker)
+- [Sessions, terminals and logs](#sessions-terminals-and-logs)
+- [Settings and diagnostics](#settings-and-diagnostics)
+- [Keyboard and settings reference](#keyboard-and-settings-reference)
+
+[Detailed installation](../descriptions/installation.md) · [Screen layout](../descriptions/oberflaeche.md) · [Local API](../API.txt)
 
 ## Navigate a session
 
@@ -49,3 +62,22 @@ ansible-tui --lang en ui
 ```
 
 Validation reads the catalog locally. The API command queries the running service. The last command opens the current terminal's UI with English catalog entries; the navigation labels shown in the screen guide are German.
+
+## Keyboard and settings reference
+
+Shortcuts apply to the active view or dialog; use **Ctrl+G** for contextual help. Buttons and list entries can also be clicked.
+
+| Context | Keys and action |
+|---|---|
+| General | **1–7**, **9** switch views; **Ctrl+Q** closes the management UI; **Ctrl+K** or **:** opens actions; **Ctrl+G** or **?** opens key help. **Ctrl+R** refreshes. |
+| Navigation and lists | **Tab/Shift+Tab** change focus; arrows navigate; **Enter** opens; **Home/End/Page Up/Page Down** move through lists. **/** filters; **Esc** clears or returns. Prefix typing jumps, repeated letters cycle matches. |
+| Ansible | **Ctrl+D** description; **Ctrl+T** existing terminal workflow; **Ctrl+N/P** or **Ctrl+Right/Left** change category. |
+| Hosts | **Enter** opens SSH; **Ctrl+D** opens Docker for the host; **Ctrl+T** opens a tunnel; **Ctrl+R** loads inventory. |
+| Docker | **[ / ]**, **Ctrl+N/P** or **Ctrl+Right/Left** change hosts; **Ctrl+O** selects a host. **Ctrl+L/E/D/V/W** open logs, shell, details, resource usage and Compose. **Ctrl+S/X/Y** preview start, stop and restart. |
+| Sessions | **Enter** opens job terminal; **Ctrl+X** requests cancellation; **Ctrl+P/O** enable/read output capture; **Ctrl+T** lists tmux sessions; **Ctrl+A** acknowledges failure; **Ctrl+L** clears finished output logs; **Ctrl+W** closes a finished pane; **Ctrl+U** opens recovery for an eligible unknown job. |
+| History | **Ctrl+L** previews clearing structured events. |
+| Forms and selection | **Ctrl+P** previews; **Ctrl+T** offers documented templates; **Ctrl+U** clears input. Tab/Shift+Tab move fields and buttons; Space toggles a choice, arrows move and Enter opens or accepts. In inventory selection **Ctrl+R** loads inventory; **/** filters and Esc first exits the filter. Text fields support arrows, Home/End, Backspace and Delete. |
+
+Settings under **9** include automatic target suggestions, Docker status polling, automatic acknowledgement of the supported Enter-only Docker summary, foregrounding Docker input requests, Docker group, polling interval and concurrency; Docker, tmux and direct SSH can be switched independently. Saved preferences override initial `config.json` defaults. Docker changes and inventory-cache clearing do not stop running jobs or modify inventory files. A changed Docker group requires inventory to be loaded again. Reopen the UI after changing tmux mode.
+
+`ansible-tui init --project PATH` creates a new configuration for an existing project and refuses to overwrite an existing one; its optional `--inventory PATH`, `--docker` and `--tmux` set initial choices. `ansible-tui session` explicitly creates the private tmux infrastructure, `open` opens management, and `ui` uses the current terminal. Use `--config PATH` or `ANSIBLE_TUI_CONFIG` consistently for service and clients; `MJH_CONFIG` is a fallback. `--lang en|de` or `CONTROLLER_LANG` controls catalog language. See `ansible-tui --help` and `ansible-tui init --help` for the installed version.

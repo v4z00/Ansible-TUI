@@ -1,3 +1,9 @@
+ARCHIVHINWEIS: Historische Betriebsanleitung fuer Version 0.2.3.
+Angaben und Tastenkombinationen koennen veraltet sein. Fuer den aktuellen
+Betrieb gelten die Anleitungen:
+Deutsch: BETRIEB.md
+English: OPERATIONS.md
+
 ANSIBLE TUI 0.2.3 - BETRIEBSANLEITUNG
 Ansible TUI ist in Entwicklung.
 

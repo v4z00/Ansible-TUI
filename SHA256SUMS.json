@@ -53,8 +53,12 @@
       "sha256": "cd5b55c1adb57820e03ed50a3a24da1049f06171e75db97ad5274284dae35629",
       "mode": "0644"
     },
+    "INSTALL.de.md": {
+      "sha256": "cbb0b4577a7be1df178d49072b377f62e956a3839a67bdbee73534c701fe3920",
+      "mode": "0644"
+    },
     "INSTALL.md": {
-      "sha256": "3cc4b141a005637c7d0aa66945dca3899ee2229f78b8a4976e89ef61fbb6a4db",
+      "sha256": "fbea8af598f75bcfde7af66d59ec40c3aac178fb482da6dd7cc75e78a1cf86d7",
       "mode": "0644"
     },
     "LICENSE": {
@@ -62,11 +66,11 @@
       "mode": "0644"
     },
     "README.de.md": {
-      "sha256": "90a523305db08d0eac74042e3f7e2ca2656daacb987c6ccea8848f2ed0df911b",
+      "sha256": "c6d2ac41d256991b099ee9d2f1272e5947957277198a08dcec5c3dbb04bffcf1",
       "mode": "0644"
     },
     "README.md": {
-      "sha256": "b81441697eea04e3bb10d2f3dd8ac7f91609dc026b540ec293609475661bda19",
+      "sha256": "e27e30b8055c8b4b0fd1ebfc2407c355f038d015d2ded8a959d85e1450ba5638",
       "mode": "0644"
     },
     "SECURITY.md": {
@@ -89,12 +93,16 @@
       "sha256": "79a3b62f1abe7040c92aaae907bfa678375948d0dcd629407678978b4c3e41ca",
       "mode": "0644"
     },
+    "docs/BETRIEB.md": {
+      "sha256": "f16cab7651cba4c1579aeed61bdad48b976ecf51d33c30b1ee0b9a2d9edeeabc",
+      "mode": "0644"
+    },
     "docs/BETRIEB.txt": {
-      "sha256": "5dc5bef19a1622d3692d56f813e565a60dd8b3415bb0974012a5793a58f1537f",
+      "sha256": "29a0f8b6cab4f6808c0399ec3fe1cbabc7ba3bfae197ed186b338a5066ba5053",
       "mode": "0644"
     },
     "docs/OPERATIONS.md": {
-      "sha256": "880db06656419bc365e162d694b08aff6cbb300b1afb0b3026e1b95517bddb6a",
+      "sha256": "977b8cda16db54cae942a78c44cc31ae5b1c4a8f350c3ae813fcc54b15398cdf",
       "mode": "0644"
     },
     "install-debian.sh": {
