@@ -7,6 +7,11 @@ without an execution lease can be closed after confirming the documented checks.
 Update: let running tmux jobs finish first. No configuration or database
 migration is required. Before a downgrade, resolve uncertain jobs and keep the
 database and job files; older runners do not recognize every start fence.
+The installer accepts the two exact repository spellings used in signed tags,
+Ansible-TUI.git and ansible-tui.git, so that the signed 0.3.3 release installs.
+All other origins are rejected; signature, policy and revocation checks are
+unchanged. The setup supplied with 0.3.3 still rejects that tag. Use this
+install.sh from your trusted channel for 0.3.3.
 
 s0.3.3 – 2026-12-15
 Terminal state is restored after interruptions. Initial configuration is written atomically.

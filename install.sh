@@ -91,7 +91,10 @@ try:
     if fields[0] != b"object " + commit or not re.fullmatch(rb"[a-f0-9]{40}", commit) or not fields[3].startswith(b"tagger "):
         raise ValueError("unexpected release target")
     expected = {"schema": "ansible-controller-release-v1", "module": "TUI", "origin": origin, "channel": "stable", "tag": tag}
-    if json.loads(message, object_pairs_hook=unique) != expected:
+    # v0.3.3 was signed with the lowercase spelling of this same repository.
+    # Accept these two exact URLs only; do not normalize signed metadata.
+    accepted = (expected, {**expected, "origin": "https://github.com/v4z00/ansible-tui.git"})
+    if json.loads(message, object_pairs_hook=unique) not in accepted:
         raise ValueError("unexpected signed release metadata")
     options = [
         "-c", "gpg.format=ssh", "-c", "gpg.minTrustLevel=fully",

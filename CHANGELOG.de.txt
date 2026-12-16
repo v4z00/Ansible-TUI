@@ -9,6 +9,12 @@ Update: Laufende tmux-Aufträge vorher beenden lassen. Konfiguration und
 Datenbank brauchen keine Migration. Vor einem Downgrade unklare Aufträge klären
 und Datenbank sowie Auftragsdateien behalten; ältere Runner erkennen nicht jede
 Startsperre.
+Der Installer akzeptiert genau die beiden in signierten Tags verwendeten
+Schreibweisen Ansible-TUI.git und ansible-tui.git. Damit lässt sich das
+signierte Release 0.3.3 installieren. Alle anderen Quellen werden abgelehnt;
+Signatur, Richtlinie und Sperrliste werden unverändert geprüft. Das mit 0.3.3
+gelieferte Setup lehnt diesen Tag weiterhin ab. Für 0.3.3 dieses install.sh aus
+dem vertrauenswürdigen Weg verwenden.
 
 s0.3.3 – 2026-12-15
 Nach Abbrüchen wird das Terminal wiederhergestellt. Die Erstkonfiguration wird atomar geschrieben.
