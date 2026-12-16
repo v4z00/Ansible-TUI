@@ -2,7 +2,7 @@
 CI installiert OpenSSH in den Debian-Jobs und prüft die gruppierte Dependabot-Konfiguration.
 CI prüft die Ruff-Regeln des Repositories und die Formatierung. Wöchentlich gruppierte Abhängigkeitsupdates zielen auf staging.
 
-s0.3.3 – 2026-12-06
+0.3.3 – 2026-12-16
 Installer und Updater prüfen SSH-signierte TUI-Release-Tags vor Checkout und Build. Vor dem Update die TUI-Release-Richtlinie bereitstellen.
 
 0.3.2 – 02.12.2026

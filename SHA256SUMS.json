@@ -38,19 +38,19 @@
       "mode": "0644"
     },
     "CHANGELOG.de.txt": {
-      "sha256": "dc86ba64cfe18a2f26e3f9227300195e00e2c00b09b9edc266c2df45abd302bc",
+      "sha256": "da172e132a0e0df1042a2ca5c3c8851a07a0d36e9799840c21b8dd090ad60505",
       "mode": "0644"
     },
     "CHANGELOG.txt": {
-      "sha256": "05f18cfd631bd0ffa7f50aeb0f698d6b8220300bf1200657d33e6bcb1a0b7f8f",
+      "sha256": "6999b53d84232f102cb08f2297cb7179781fd22a48a95e6704b438be65265307",
       "mode": "0644"
     },
     "Cargo.lock": {
-      "sha256": "5b531828869c3895a151451e8722fdc85d5fc3f170242339a9cddcf1135d718b",
+      "sha256": "d9596dd9490c84b0c634379d7889861a1d8db3ec181eb3b3c420564bfcfd3f06",
       "mode": "0644"
     },
     "Cargo.toml": {
-      "sha256": "9dac2cac1d7f908b092843c8dca3690df0c2435a957bc7fe4d752b0376736ac7",
+      "sha256": "8fdab2e973a3dce7f9951a448613f4c94ec0af8b62116dd974aa67ad5a97111f",
       "mode": "0644"
     },
     "LICENSE": {
