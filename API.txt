@@ -83,7 +83,16 @@ Logs and maintenance
   pane, failed process check, or lease still held never releases a reservation.
   Unclaimed direct starts are fenced automatically once the handoff expires
   and the lease and start marker prove they were not run; job.handoff.expired
-  is recorded. Older jobs without an execution fence still need a valid result.
+  is recorded.
+  Older jobs without an execution lease additionally need
+  "checked":["runner","children","target"]. This states that the operator has
+  verified that the runner, its child processes and any work on targets ended.
+  For tmux jobs the private session must be readable and show no live, renamed
+  or duplicate pane for the job. The statement is recorded in the event.
+  jobs.list adds reconciliation {detail,legacy} to active jobs once checked:
+  detail gives the reason for a missing assignment or result and can be empty.
+  jobs.list returns the latest 500 jobs plus every older active job. Methods
+  that take a job ID also accept older jobs.
   events.clear {confirm:"clear-events"} clears events and records the clear.
   These five operations return {maintenance:true,message:...}. SQLite schema 2
   stores acknowledgements in job_acknowledgements. Job results are retained.

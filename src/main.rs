@@ -150,7 +150,7 @@ async fn run(cli: Cli) -> Result<()> {
                 cfg.language.clone(),
                 "ui".into(),
             ];
-            let pane = runtime::new_window(&cfg, "Verwaltung", &args, &cfg.project).await?;
+            let pane = runtime::new_window(&cfg, "Verwaltung", None, &args, &cfg.project).await?;
             let mut lifecycle = runtime::tmux(&cfg);
             lifecycle.args(["set-window-option", "-t", &pane, "remain-on-exit", "off"]);
             runtime::output(lifecycle, 5).await?;

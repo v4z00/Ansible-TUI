@@ -97,8 +97,16 @@ job.recover {id,confirm:id}: Gibt einen Auftrag ohne verifiziertes Ergebnis
  Der Zustand wird interrupted ohne Exitcode, mit Ereignis job.recovered.
  Es werden keine Signale gesendet und Aufträge nicht erneut gestartet.
  Zeitablauf, fehlende Pane, fehlgeschlagene Prozessprüfung und gehaltene Sperren
- allein führen zu keiner Freigabe. Alte Aufträge ohne Ausführungssperre benötigen
- weiterhin ein gültiges Ergebnis.
+ allein führen zu keiner Freigabe.
+ Alte Aufträge ohne Ausführungssperre benötigen zusätzlich
+ "checked":["runner","children","target"]. Damit bestätigt die Bedienperson, dass
+ Runner, Kindprozesse und Arbeiten auf Zielsystemen beendet sind. Bei tmux-
+ Aufträgen muss die private Sitzung lesbar sein und darf keine laufende,
+ umbenannte oder doppelte Pane des Auftrags zeigen. Das Ereignis hält dies fest.
+jobs.list: reconciliation {detail,legacy} bei aktiven Aufträgen nach dem ersten
+ Abgleich; detail nennt den Grund für fehlende Zuordnung/Ergebnis oder ist leer.
+ Geliefert werden die neuesten 500 Aufträge und alle älteren aktiven Aufträge.
+ Methoden mit Auftrags-ID erreichen auch ältere Aufträge.
 Antwort dieser fünf Methoden: {maintenance:true,message:...}.
 job.log.read liefert bei fehlendem/geleertem Log {output:""}.
 SQLite erhaelt additive Tabelle job_acknowledgements(job,at), user_version 2;

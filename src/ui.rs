@@ -415,6 +415,18 @@ fn jobs(m: &Model) -> Vec<&Value> {
         })
         .collect()
 }
+fn recovery_request(m: &Model) -> Option<Value> {
+    let id = recoverable_job(m)?;
+    let check = &jobs(m).get(m.index)?["reconciliation"];
+    let mut request = json!({"method":"job.recover","id":id});
+    if let Some(detail) = check["detail"].as_str().filter(|text| !text.is_empty()) {
+        request["detail"] = json!(detail);
+    }
+    if check["legacy"] == true {
+        request["checked"] = json!(["runner", "children", "target"]);
+    }
+    Some(request)
+}
 fn recoverable_job(m: &Model) -> Option<&str> {
     if m.pending.contains("job.recover") {
         return None;
@@ -1699,6 +1711,19 @@ fn confirm_actions(req: &Value, id: &str) -> Vec<(String, Action)> {
     actions
 }
 
+fn recovery_preview(req: &Value) -> String {
+    let status = req["detail"]
+        .as_str()
+        .map(|detail| format!("\nAbgleich: {}", clean(detail)))
+        .unwrap_or_default();
+    let check = if req["checked"].is_array() {
+        "Altauftrag ohne Ausfuehrungssperre. Die Eingabe der ID bestaetigt die eigene Pruefung: Runner, alle Kindprozesse und die Arbeit auf Zielsystemen sind beendet."
+    } else {
+        "Vor der Freigabe pruefen: Abgekoppelte lokale Prozesse und Arbeiten auf Zielsystemen muessen beendet sein."
+    };
+    format!("Auftrag: {}{status}\n\n{check}\n\nDie Freigabe beendet und wiederholt keinen Auftrag. Sie wird protokolliert; der Exitcode bleibt unbekannt.", label(req, "id"))
+}
+
 fn preview(req: &Value) -> String {
     let mut lines = vec![];
     match req["method"].as_str().unwrap_or(""){
@@ -1711,7 +1736,7 @@ fn preview(req: &Value) -> String {
         "settings.update"=>lines.push(format!("Eigene Einstellungen speichern:\n{}\nWirkt im Add-on; keine Playbooks oder Dienstneustarts.",serde_json::to_string_pretty(&req["values"]).unwrap_or_default())),
         "inventory.clear"=>lines.push("Geladene Hosts, Gruppen und Dockerstatus aus dem RAM-Cache entfernen. Auftraege und Inventory-Dateien bleiben erhalten.".into()),
         "job.stop"=>lines.push(format!("Ctrl+C an Auftrag {}\nDies kann den laufenden Vorgang abbrechen.",label(req,"id"))),
-        "job.recover"=>return format!("Auftrag: {}\n\nVor der Freigabe pruefen: Abgekoppelte lokale Prozesse und Arbeiten auf Zielsystemen muessen beendet sein.\n\nDie Freigabe beendet und wiederholt keinen Auftrag. Sie wird protokolliert; der Exitcode bleibt unbekannt.",label(req,"id")),
+        "job.recover"=>return recovery_preview(req),
         "job.ack"=>lines.push("Fehler/Abbruch als zur Kenntnis genommen markieren. Anzeige wird gruen; urspruenglicher Zustand und Exitcode bleiben erhalten.".into()),
         "job.log.clear"=>lines.push("Ausgabelog samt Rotationen dieses abgeschlossenen Auftrags entfernen. Kein laufender Auftrag wird beendet; Ergebnis und Verlauf bleiben erhalten.".into()),
         "job.close"=>lines.push("Beendetes Terminalfenster schliessen. Auftragsstatus, Kenntnisnahme und vorhandene Ausgabelogs bleiben erhalten.".into()),
@@ -2069,6 +2094,9 @@ fn take_confirmation(m: &mut Model) -> Option<Value> {
         return None;
     }
     let mut req = m.confirm.take()?;
+    if let Some(fields) = req.as_object_mut() {
+        fields.remove("detail");
+    }
     req["confirm"] = json!(std::mem::take(&mut m.confirm_id));
     Some(req)
 }
@@ -2960,8 +2988,8 @@ async fn execute_action(
             }
         }
         Action::JobRecover if m.page == 4 => {
-            if let Some(id) = recoverable_job(m) {
-                confirm(m, json!({"method":"job.recover","id":id}));
+            if let Some(request) = recovery_request(m) {
+                confirm(m, request);
             }
         }
         Action::Activate
@@ -4415,6 +4443,29 @@ mod tests {
         m.pending.insert("job.recover".into());
         assert!(recoverable_job(&m).is_none());
         assert_eq!(job_status(&m.jobs[2]), ("[!] Abbruch (Exit ?)".into(), BAD));
+    }
+
+    #[test]
+    fn recovery_dialog_shows_reconciliation_and_legacy_checks() {
+        let mut m = Model {
+            page: 4,
+            jobs: vec![json!({"id":"old","state":"unknown",
+                "reconciliation":{"detail":"Ergebnis fehlt","legacy":true}})],
+            ..Default::default()
+        };
+        let request = recovery_request(&m).unwrap();
+        let text = preview(&request);
+        assert!(text.contains("Abgleich: Ergebnis fehlt"));
+        assert!(text.contains("Runner, alle Kindprozesse und die Arbeit auf Zielsystemen"));
+        confirm(&mut m, request);
+        m.confirm_id = "old".into();
+        assert_eq!(
+            take_confirmation(&mut m),
+            Some(json!({"method":"job.recover","id":"old","confirm":"old",
+                "checked":["runner","children","target"]}))
+        );
+        m.jobs[0]["reconciliation"]["legacy"] = json!(false);
+        assert!(recovery_request(&m).unwrap().get("checked").is_none());
     }
 
     #[test]

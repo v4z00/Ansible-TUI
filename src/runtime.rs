@@ -91,59 +91,109 @@ pub async fn leave_ui(cfg: &Config) -> Result<()> {
     }
     Ok(())
 }
+struct JobPane {
+    id: String,
+    dead: bool,
+    code: Option<i32>,
+    owned: bool,
+    job: String,
+    window: String,
+}
+// tmux 3.5a maps literal tabs in formats to underscores. Use printable
+// separators with free-form names last so a name may contain the separator.
+const JOB_PANE: &str =
+    "#{session_name}|#{pane_id}|#{pane_dead}|#{pane_dead_status}|#{@mjh_owned}|#{@mjh_job}|#{window_name}";
+
+fn parse_job_pane(line: &str) -> Option<JobPane> {
+    let fields: Vec<_> = line.trim_end_matches(['\r', '\n']).splitn(7, '|').collect();
+    let [session, id, dead, code, owned, job, window] = fields.as_slice() else {
+        return None;
+    };
+    (*session == "ansible-tui"
+        && id.strip_prefix('%').is_some_and(|number| {
+            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+        })
+        && matches!(*dead, "0" | "1"))
+    .then(|| JobPane {
+        id: id.to_string(),
+        dead: *dead == "1",
+        code: code.parse().ok(),
+        owned: *owned == "1",
+        job: job.to_string(),
+        window: window.to_string(),
+    })
+}
+impl JobPane {
+    /// New jobs carry their ID as a pane option. Window names alone only
+    /// identify jobs started before that option existed.
+    fn belongs_to(&self, id: &str, marked: bool) -> bool {
+        self.window.ends_with(&format!(" [{id}]"))
+            && (self.job == id || (!marked && self.job.is_empty()))
+    }
+}
+fn pane_is_marked(cfg: &Config, id: &str) -> bool {
+    read_job_file(&cfg.state.join("jobs").join(format!("{id}.json")))
+        .ok()
+        .flatten()
+        .and_then(|text| serde_json::from_str::<JobSpec>(&text).ok())
+        .is_some_and(|spec| spec.pane_marked)
+}
 pub async fn job_terminal(cfg: &Config, pane: &str, id: &str) -> Result<(bool, Option<i32>)> {
     let mut command = tmux(cfg);
-    command.args([
-        "display-message",
-        "-p",
-        "-t",
-        pane,
-        "#{session_name}|#{pane_id}|#{pane_dead}|#{pane_dead_status}|#{window_name}",
-    ]);
+    command.args(["display-message", "-p", "-t", pane, JOB_PANE]);
     let result = output(command, 5)
         .await
         .context("Auftragsterminal ist nicht mehr erreichbar")?;
-    // tmux 3.5a maps literal tabs in formats to underscores. Use printable
-    // separators with free-form names last so a name may contain the separator.
-    let mut fields = result.trim_end_matches(['\r', '\n']).splitn(5, '|');
-    let session = fields.next();
-    let observed_pane = fields.next();
-    let dead = fields.next().context("Terminalstatus fehlt")?;
-    let code = fields.next().and_then(|status| status.parse().ok());
-    let window = fields.next().context("Terminalname fehlt")?;
-    anyhow::ensure!(
-        session == Some("ansible-tui")
-            && observed_pane == Some(pane)
-            && matches!(dead, "0" | "1")
-            && window.ends_with(&format!(" [{id}]")),
-        "Terminal gehoert nicht zum ausgewaehlten Auftrag"
-    );
-    Ok((dead == "1", code))
+    let found = parse_job_pane(&result)
+        .filter(|found| found.id == pane && found.belongs_to(id, pane_is_marked(cfg, id)))
+        .context("Terminal gehoert nicht zum ausgewaehlten Auftrag")?;
+    Ok((found.dead, found.code))
 }
-pub async fn find_job_pane(cfg: &Config, id: &str) -> Option<String> {
+async fn job_panes(cfg: &Config) -> Result<Vec<JobPane>> {
     let mut command = tmux(cfg);
-    command.args([
-        "list-panes",
-        "-s",
-        "-t",
-        "=ansible-tui",
-        "-F",
-        "#{pane_id}|#{pane_dead}|#{@mjh_owned}|#{window_name}",
-    ]);
-    let result = output(command, 3).await.ok()?;
-    let suffix = format!(" [{id}]");
-    let mut panes = result.lines().filter_map(|line| {
-        let (pane, window) = line.split_once("|0|1|")?;
-        (window.ends_with(&suffix)
-            && pane.strip_prefix('%').is_some_and(|number| {
-                !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-            }))
-        .then_some(pane)
-    });
-    match (panes.next(), panes.next()) {
-        (Some(pane), None) => Some(pane.to_string()),
-        _ => None,
+    command.args(["list-panes", "-s", "-t", "=ansible-tui", "-F", JOB_PANE]);
+    output(command, 3)
+        .await
+        .context("tmux-Socket oder Ansible-TUI-Sitzung nicht erreichbar")?
+        .lines()
+        .map(|line| parse_job_pane(line).context("tmux-Paneliste unlesbar"))
+        .collect()
+}
+/// Find the one live pane of a job. The error names why no pane was assigned.
+pub async fn find_job_pane(cfg: &Config, id: &str) -> Result<String> {
+    let marked = pane_is_marked(cfg, id);
+    let panes = job_panes(cfg).await?;
+    let mut matching = panes.iter().filter(|pane| pane.belongs_to(id, marked));
+    match (matching.next(), matching.next()) {
+        (Some(_), Some(_)) => bail!("Mehrere Terminals passen zum Auftrag"),
+        (None, _) => bail!("Kein Terminal mit passender Auftragskennung gefunden"),
+        (Some(pane), None) if pane.dead => bail!("Auftragsterminal beendet, Ergebnis fehlt"),
+        (Some(pane), None) if !pane.owned => bail!("Terminal nicht als eigenes markiert"),
+        (Some(pane), None) => Ok(pane.id.clone()),
     }
+}
+/// Jobs without an execution lease: require a readable pane list in which
+/// neither a matching window nor the recorded pane can still run the job.
+pub async fn ensure_legacy_pane_ended(
+    cfg: &Config,
+    id: &str,
+    recorded: Option<&str>,
+) -> Result<()> {
+    let panes = job_panes(cfg).await?;
+    let related: Vec<_> = panes
+        .iter()
+        .filter(|pane| {
+            pane.job == id
+                || pane.window.contains(&format!("[{id}]"))
+                || (recorded == Some(&pane.id) && pane.job.is_empty())
+        })
+        .collect();
+    anyhow::ensure!(related.len() < 2, "Mehrere Terminals passen zum Auftrag");
+    anyhow::ensure!(
+        related.iter().all(|pane| pane.dead),
+        "Zugeordnetes Terminal laeuft noch oder wurde umbenannt"
+    );
+    Ok(())
 }
 pub async fn tmux_ready(cfg: &Config) -> Result<()> {
     let mut c = tmux(cfg);
@@ -216,7 +266,13 @@ pub async fn session(cfg: &Config) -> Result<()> {
     }
     Ok(())
 }
-pub async fn new_window(cfg: &Config, name: &str, argv: &[String], cwd: &Path) -> Result<String> {
+pub async fn new_window(
+    cfg: &Config,
+    name: &str,
+    job: Option<&str>,
+    argv: &[String],
+    cwd: &Path,
+) -> Result<String> {
     session(cfg).await?;
     let mut c = tmux(cfg);
     c.args([
@@ -253,6 +309,13 @@ pub async fn new_window(cfg: &Config, name: &str, argv: &[String], cwd: &Path) -
     let mut remain = tmux(cfg);
     remain.args(["set-window-option", "-t", &pane, "remain-on-exit", "on"]);
     output(remain, 5).await?;
+    if let Some(job) = job {
+        // Publish the identity before the runner starts, so that a lost
+        // response can be matched to exactly this pane.
+        let mut identity = tmux(cfg);
+        identity.args(["set-option", "-p", "-t", &pane, "@mjh_job", job]);
+        output(identity, 5).await?;
+    }
     let mut start = tmux(cfg);
     start.args(["respawn-pane", "-k", "-t", &pane, "-c"]);
     start.arg(cwd);
@@ -279,15 +342,12 @@ pub async fn show_tmux_return_hint(cfg: &Config) -> Result<()> {
 
 /// Stop only the Ansible TUI session when no UI, job, client or foreign live pane needs it.
 /// The next open/job recreates it. Never kill the tmux server or another session.
-pub async fn cleanup_session(cfg: &Config, jobs: &[Value]) -> Result<()> {
-    if jobs.iter().any(|j| {
-        matches!(
-            j["state"].as_str(),
-            Some("running" | "starting" | "unknown")
-        )
-    }) {
-        return Ok(());
-    }
+/// The caller has verified under the launch gate that no job is active.
+/// `recorded_pane` looks up one job ID and is independent of the history limit.
+pub async fn cleanup_session(
+    cfg: &Config,
+    recorded_pane: impl Fn(&str) -> Result<Option<String>>,
+) -> Result<()> {
     let mut clients = tmux(cfg);
     clients.args(["list-clients", "-t", "=ansible-tui", "-F", "#{client_name}"]);
     let Ok(client_names) = output(clients, 3).await else {
@@ -334,9 +394,13 @@ pub async fn cleanup_session(cfg: &Config, jobs: &[Value]) -> Result<()> {
         if *anchor == "1" {
             continue;
         }
-        let known = jobs.iter().any(|j| {
-            j["pane"] == *pane && name.ends_with(&format!("[{}]", j["id"].as_str().unwrap_or("")))
-        });
+        let known = match name
+            .strip_suffix(']')
+            .and_then(|name| name.rsplit_once(" ["))
+        {
+            Some((_, id)) => recorded_pane(id)?.as_deref() == Some(*pane),
+            None => false,
+        };
         if *dead != "1" || !(*owned == "1" || known || *name == "Shell") {
             return Ok(());
         }
@@ -619,6 +683,9 @@ pub struct JobSpec {
     pub direct: bool,
     // Missing on jobs issued before both launch modes shared an execution fence.
     pub resources: Option<Vec<String>>,
+    // Set when the launcher publishes the job ID as a tmux pane option.
+    #[serde(default)]
+    pub pane_marked: bool,
 }
 fn navigation_hint(windows: &str) -> String {
     let mut live = windows.lines().filter_map(|line| {
@@ -857,35 +924,28 @@ pub async fn run_job(path: &Path, cfg: &Config) -> Result<i32> {
         bail!("Leerer Auftrag")
     }
     let guarded = spec.resources.is_some();
-    let lease = if spec.direct || guarded {
-        // A monitor probe also takes the lease briefly. Give the handoff a
-        // bounded chance to claim it rather than failing on that probe alone.
-        let lease = tokio::time::timeout(std::time::Duration::from_secs(1), async {
-            loop {
-                if let Some(lease) = try_job_lease(path, guarded)? {
-                    return Ok::<_, anyhow::Error>(lease);
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    // A monitor probe also takes the lease briefly. Give the handoff a
+    // bounded chance to claim it rather than failing on that probe alone.
+    let lease = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        loop {
+            if let Some(lease) = try_job_lease(path, guarded)? {
+                return Ok::<_, anyhow::Error>(lease);
             }
-        })
-        .await
-        .context("Auftrag laeuft bereits oder wird geprueft")??;
-        anyhow::ensure!(
-            read_job_file(&path.with_extension("result"))?.is_none()
-                && read_job_file(&path.with_extension("recovered"))?.is_none()
-                && read_job_file(&path.with_extension("started"))?.is_none(),
-            "Auftrag wurde bereits ausgefuehrt oder abgeschlossen"
-        );
-        Some(lease)
-    } else {
-        None
-    };
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .context("Auftrag laeuft bereits oder wird geprueft")??;
+    anyhow::ensure!(
+        read_job_file(&path.with_extension("result"))?.is_none()
+            && read_job_file(&path.with_extension("recovered"))?.is_none()
+            && read_job_file(&path.with_extension("started"))?.is_none(),
+        "Auftrag wurde bereits ausgefuehrt oder abgeschlossen"
+    );
     // Ctrl+C goes to the foreground command. Keep this wrapper alive to
     // record its result, including signal termination.
     let _interrupts = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-    if guarded {
-        record_job_group(path)?;
-    }
+    record_job_group(path)?;
     let mut c = Command::new(&spec.argv[0]);
     c.env("PATH", cfg.command_path());
     c.args(&spec.argv[1..])

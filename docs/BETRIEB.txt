@@ -227,7 +227,7 @@ Der Ansible-TUI-Dienst bleibt aktiv, damit Wiederaufruf und Hintergrundabfragen 
 Unter Sitzungen: Oeffnen, Abbrechen (Ctrl+C), Ausgabeprotokoll und Log lesen.
 Opt-in Ausgabeprotokolle: nur Ausgabe, 5 x 10 MiB Rotation pro Auftrag. Auch
 Ausgabe kann vertraulich sein. Keine pauschale Terminal-Eingabeaufzeichnung.
-Ereignisse in SQLite maximal 10000, Jobliste maximal 500 Eintraege. Private
+Ereignisse in SQLite maximal 10000, Jobliste maximal 500 Eintraege plus aeltere aktive/unklare Auftraege. Private
 Jobdateien enthalten notwendige Argumente. Kein automatischer Job-Retry.
 Tmux schuetzt nicht vor Server-/tmux-Neustart oder einem Fehler im Job selbst.
 
@@ -268,8 +268,13 @@ Der Dienst prueft die Ausfuehrungssperre und dass der Auftrag nie gestartet
 wurde oder seine lokale Prozessgruppe nicht mehr existiert. Zeitablauf allein
 gibt keine Sperren frei. Der Auftrag wird als unterbrochen mit unbekanntem
 Exitcode markiert; job.recovered wird im Verlauf protokolliert. Es werden
-keine Prozesse beendet und keine Auftraege wiederholt. Aeltere Auftraege ohne
-verifizierbare Ausfuehrungssperre benoetigen weiterhin ein gueltiges Ergebnis.
+keine Prozesse beendet und keine Auftraege wiederholt. Der Dialog nennt unter
+Abgleich den Grund fuer den unklaren Zustand.
+Bei aelteren Auftraegen ohne Ausfuehrungssperre bestaetigt die Eingabe der ID
+zusaetzlich die eigene Pruefung: Runner, alle Kindprozesse und Arbeiten auf
+Zielsystemen sind beendet. Die private tmux-Sitzung muss dafuer erreichbar sein
+(ansible-tui oeffnen). Laeuft eine passende Pane noch, ist sie umbenannt oder
+doppelt vorhanden, bleibt der Auftrag gesperrt.
 
 LOGS UND BEENDETE TERMINALS AUFRAEUMEN
 Sitzungen -> Ausgabelog leeren / Ctrl+L entfernt das explizit aktivierte

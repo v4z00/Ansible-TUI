@@ -30,19 +30,19 @@
       "mode": "0644"
     },
     "API.de.txt": {
-      "sha256": "e40161272eb007dff1c4cfda1ad11e5afc8006ba1e5a6502b7c7d0bed18d0247",
+      "sha256": "59540f1063134618942e5571a455311be72f4c3ffa733214041d9bc64799afae",
       "mode": "0644"
     },
     "API.txt": {
-      "sha256": "3b852cc2bd1b419eb8c409bc7404acf2b3c7ff1425407ccdf4fcae1c80d41552",
+      "sha256": "e031a596b936a55f97c0b3616e16259c90acdec604bf694e274b34f382c1ad3f",
       "mode": "0644"
     },
     "CHANGELOG.de.txt": {
-      "sha256": "9bf6faf9e3ae2b84de011a463c4544b2e7ac627b66db779f6ab1a5a5a67ab513",
+      "sha256": "20947a3c05ee3970c93f99c882ef61792b600c1aac104cd4c433545810108ffe",
       "mode": "0644"
     },
     "CHANGELOG.txt": {
-      "sha256": "0a0de182dd6f0408e182adec35875aac226e0def3ff5520d385110ab946a6c0b",
+      "sha256": "6cd21212c91d283921bd84d1960e47a29a7fccf6125afe99a4e03e551ddc9df4",
       "mode": "0644"
     },
     "Cargo.lock": {
@@ -86,11 +86,11 @@
       "mode": "0644"
     },
     "docs/BETRIEB.txt": {
-      "sha256": "16c19c3e4a37801838e920ca65afd03483b0d2b8c4b319f53e55617e8f6a0e14",
+      "sha256": "5dc5bef19a1622d3692d56f813e565a60dd8b3415bb0974012a5793a58f1537f",
       "mode": "0644"
     },
     "docs/OPERATIONS.md": {
-      "sha256": "d1e3d8e8265df49a592ae30c0f04cb5a786c09dd789b92303891d84f5233b4b8",
+      "sha256": "880db06656419bc365e162d694b08aff6cbb300b1afb0b3026e1b95517bddb6a",
       "mode": "0644"
     },
     "install.sh": {
@@ -114,11 +114,11 @@
       "mode": "0644"
     },
     "src/db.rs": {
-      "sha256": "e3a49a1d6b68e4a56c5a8ed49d4810118541771c465d4e49d00b086a9344ce7e",
+      "sha256": "f487fd7041096ccf19218212e46cb077cf725f979fc6c5e25cfaf3ef21f4606f",
       "mode": "0644"
     },
     "src/main.rs": {
-      "sha256": "cc29ae435f820d763a11c3516bb6beccd9f777bd4aeb8e9da4c49ff22a3b48fe",
+      "sha256": "b5f6e99752908faa00048d9aafac70cd56e26f16a26ae95bd8c693c5bdab97de",
       "mode": "0644"
     },
     "src/preferences.rs": {
@@ -126,15 +126,15 @@
       "mode": "0644"
     },
     "src/runtime.rs": {
-      "sha256": "2a87f418088a95e8b9fee0de3b22ea3a1945c9c126193997c18c371072004fb7",
+      "sha256": "47adde8e056259ce988de7df60d38b1f1979f9e2ca9cf261f615d9b9b7e9fe36",
       "mode": "0644"
     },
     "src/service.rs": {
-      "sha256": "8a5c15d33762f07ece8879286450cc8126e6338d1120d6ffb670531c686342b2",
+      "sha256": "dfb93f581c73c238ef57d0e572ea36127e9f3d1e7a6dced27da1f533c6533070",
       "mode": "0644"
     },
     "src/ui.rs": {
-      "sha256": "ad773473b9bd35c79dd73c2039992052dda236d02e0b2c84546f577ebdd434c9",
+      "sha256": "43e9d06ecd68b1fe5cea4b499d0552cfba3a0cf7e04ea3d4006b9fdd690b220d",
       "mode": "0644"
     },
     "tests/ansible_adapter.py": {
@@ -154,7 +154,7 @@
       "mode": "0755"
     },
     "tests/lifecycle.py": {
-      "sha256": "4ab0706cdda093a72ad77f33be5cff2c55f22c1403f1baf00beaab7b1ef3f462",
+      "sha256": "aa3ebc24d8274007c58bbe79ed958a1058ad034345ddb4a3afb3feb3dfaede0a",
       "mode": "0644"
     },
     "tests/standalone.py": {

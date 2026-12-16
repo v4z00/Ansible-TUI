@@ -49,6 +49,15 @@ fn find_active_job(db: &Db, id: &str) -> Result<Option<Value>> {
         .optional()?)
 }
 
+/// What an operator must have verified before closing a job that predates the
+/// execution lease. The service cannot prove these for such a job.
+const LEGACY_CHECKS: [&str; 3] = ["runner", "children", "target"];
+
+struct Reconciliation {
+    detail: String,
+    legacy: bool,
+}
+
 fn load_spec(path: &Path) -> Result<Option<JobSpec>> {
     runtime::read_job_file(path)?
         .map(|text| serde_json::from_str(&text).context("Auftragsdatei unlesbar"))
@@ -154,6 +163,7 @@ pub struct State {
     inventory_error: Mutex<Option<String>>,
     inventory_gate: tokio::sync::Mutex<()>,
     preferences: Mutex<Preferences>,
+    reconciliations: Mutex<HashMap<String, Reconciliation>>,
 }
 impl State {
     fn new(cfg: Config, config_path: PathBuf, db: Db, preferences: Preferences) -> Self {
@@ -173,6 +183,7 @@ impl State {
             inventory_error: Mutex::new(None),
             inventory_gate: tokio::sync::Mutex::new(()),
             preferences: Mutex::new(preferences),
+            reconciliations: Mutex::new(HashMap::new()),
         }
     }
 
@@ -361,6 +372,10 @@ impl State {
                 "job.recovered",
                 "Explizit bestaetigt; lokale Prozessgruppe nicht mehr vorhanden; Ergebnis unbekannt",
             ),
+            "checked" => (
+                "job.recovered",
+                "Explizit bestaetigt; Altauftrag ohne Ausfuehrungssperre; Runner, Kindprozesse und Zieloperation laut Bedienperson beendet; Ergebnis unbekannt",
+            ),
             _ => bail!("Ungueltige Wiederherstellungsmarkierung"),
         };
         // A previous attempt can have published the marker and failed
@@ -377,21 +392,38 @@ impl State {
         self.complete_recovery(id, marker).await
     }
 
-    async fn recover(&self, id: String) -> Result<Value> {
+    async fn recover(&self, id: String, checked: &Value) -> Result<Value> {
         let _guard = self.gate.lock().await;
         let lookup = id.clone();
-        self.database(move |db| find_active_job(db, &lookup))
+        let job = self
+            .database(move |db| find_active_job(db, &lookup))
             .await?
             .context("Kein aktiver Auftrag mit dieser ID")?;
         let path = self.job_path(&id);
         let spec = load_spec(&path)?.context("Auftragsdatei fehlt")?;
-        anyhow::ensure!(
-            spec.resources.is_some(),
-            "Aelterer Auftrag ohne verifizierbare Ausfuehrungssperre"
-        );
+        let guarded = spec.resources.is_some();
         let _lease =
-            runtime::try_job_lease(&path, true)?.context("Auftrag wird noch ausgefuehrt")?;
-        anyhow::ensure!(handoff_expired(&path)?, "Auftrag noch in der Startfrist");
+            runtime::try_job_lease(&path, guarded)?.context("Auftrag wird noch ausgefuehrt")?;
+        if guarded {
+            anyhow::ensure!(handoff_expired(&path)?, "Auftrag noch in der Startfrist");
+        } else {
+            anyhow::ensure!(
+                LEGACY_CHECKS
+                    .iter()
+                    .all(|check| checked.as_array().is_some_and(|c| c.contains(&json!(check)))),
+                "Aelterer Auftrag ohne Ausfuehrungssperre: Pruefung von Runner, Kindprozessen und Zieloperation bestaetigen"
+            );
+            let created = chrono::DateTime::parse_from_rfc3339(
+                job["created"].as_str().context("Startzeit fehlt")?,
+            )?;
+            anyhow::ensure!(
+                chrono::Utc::now().signed_duration_since(created) >= chrono::Duration::seconds(15),
+                "Auftrag noch in der Startfrist"
+            );
+            if !spec.direct {
+                runtime::ensure_legacy_pane_ended(&self.cfg, &id, job["pane"].as_str()).await?;
+            }
+        }
         anyhow::ensure!(
             job_result(&path)?.is_none(),
             "Auftrag hat bereits ein Ergebnis"
@@ -405,9 +437,14 @@ impl State {
                         runtime::job_group_is_gone(&group)?,
                         "Lokale Prozessgruppe noch vorhanden"
                     );
-                    "group-gone"
+                    if guarded {
+                        "group-gone"
+                    } else {
+                        "checked"
+                    }
                 }
-                None => "unstarted",
+                None if guarded => "unstarted",
+                None => "checked",
             };
             self.record_recovery(id, &path, marker).await?;
         }
@@ -418,6 +455,10 @@ impl State {
 
     async fn reconcile(&self) -> Result<()> {
         let jobs = self.database(|db| active_jobs(db)).await?;
+        self.reconciliations
+            .lock()
+            .unwrap()
+            .retain(|id, _| jobs.iter().any(|job| job["id"] == id.as_str()));
         for job in jobs {
             let id = job["id"].as_str().unwrap().to_string();
             let _guard = self.gate.lock().await;
@@ -427,8 +468,15 @@ impl State {
                 .database(move |db| find_active_job(db, &lookup))
                 .await?
             {
-                if let Err(error) = self.reconcile_job(id, job).await {
+                if let Err(error) = self.reconcile_job(id.clone(), job).await {
                     eprintln!("Jobabgleich: {error}");
+                    self.reconciliations.lock().unwrap().insert(
+                        id,
+                        Reconciliation {
+                            detail: format!("Abgleich fehlgeschlagen: {error}"),
+                            legacy: false,
+                        },
+                    );
                 }
             }
         }
@@ -450,11 +498,16 @@ impl State {
         let direct = spec.as_ref().is_some_and(|spec| spec.direct);
         let guarded = spec.as_ref().is_some_and(|spec| spec.resources.is_some());
         let mut pane = None;
+        let mut detail = String::new();
+        let mut assign = |found: Result<String>| match found {
+            Ok(found) => pane = Some(found),
+            Err(error) => detail = error.to_string(),
+        };
         let state = if guarded {
             match runtime::try_job_lease(&path, true)? {
                 None => {
                     if !direct && job["pane"].is_null() {
-                        pane = runtime::find_job_pane(&self.cfg, &id).await;
+                        assign(runtime::find_job_pane(&self.cfg, &id).await);
                     }
                     "running"
                 }
@@ -465,6 +518,14 @@ impl State {
                     {
                         return self.record_recovery(id, &path, "handoff").await;
                     }
+                    detail = match runtime::read_job_file(&path.with_extension("started"))? {
+                        None => "Kein Start des Auftrags nachgewiesen",
+                        Some(group) if runtime::job_group_is_gone(&group)? => {
+                            "Runner und lokale Prozessgruppe beendet, Ergebnis fehlt"
+                        }
+                        Some(_) => "Runner beendet, lokale Prozessgruppe noch vorhanden",
+                    }
+                    .into();
                     "unknown"
                 }
                 Some(_) => "starting",
@@ -473,16 +534,24 @@ impl State {
             if runtime::try_job_lease(&path, false)?.is_none() {
                 "running"
             } else {
+                detail = "Altauftrag ohne Ausfuehrungssperre, Ergebnis fehlt".into();
                 "unknown"
             }
         } else {
-            pane = runtime::find_job_pane(&self.cfg, &id).await;
+            assign(runtime::find_job_pane(&self.cfg, &id).await);
             if pane.is_some() {
                 "running"
             } else {
                 "unknown"
             }
         };
+        self.reconciliations.lock().unwrap().insert(
+            id.clone(),
+            Reconciliation {
+                detail,
+                legacy: spec.is_some() && !guarded,
+            },
+        );
         if job["state"] != state || pane.as_deref().is_some_and(|p| job["pane"] != p) {
             self.database(move |db| db.set_job(&id, state, pane.as_deref(), None))
                 .await?;
@@ -556,6 +625,7 @@ impl State {
             argv,
             direct,
             resources: Some(resources),
+            pane_marked: !direct,
         };
         let mut file = OpenOptions::new()
             .write(true)
@@ -592,7 +662,15 @@ impl State {
             path.display().to_string(),
         ];
         let window_name = format!("{label} [{id}]");
-        match runtime::new_window(&self.cfg, &window_name, &command, &self.cfg.project).await {
+        match runtime::new_window(
+            &self.cfg,
+            &window_name,
+            Some(&id),
+            &command,
+            &self.cfg.project,
+        )
+        .await
+        {
             Ok(pane) => {
                 let i = id.clone();
                 let p = pane.clone();
@@ -689,7 +767,11 @@ impl State {
                     if ["running", "starting", "unknown"]
                         .contains(&job["state"].as_str().unwrap_or(""))
                     {
-                        if let Some(id) = job["id"].as_str() {
+                        if let Some(id) = job["id"].as_str().map(str::to_string) {
+                            if let Some(check) = self.reconciliations.lock().unwrap().get(&id) {
+                                job["reconciliation"] =
+                                    json!({"detail":check.detail,"legacy":check.legacy});
+                            }
                             let path = self
                                 .cfg
                                 .state
@@ -730,16 +812,16 @@ impl State {
             "job.recover" => {
                 let id = r["id"].as_str().context("Job fehlt")?.to_string();
                 anyhow::ensure!(r["confirm"] == id, "Job-ID zur Bestaetigung erforderlich");
-                self.recover(id).await
+                self.recover(id, &r["checked"]).await
             }
             "job.ack" | "job.log.clear" | "job.close" => {
                 let _guard = self.gate.lock().await;
                 let id = r["id"].as_str().context("Job fehlt")?.to_string();
                 anyhow::ensure!(r["confirm"] == id, "Job-ID zur Bestaetigung erforderlich");
-                let jobs = self.database(|db| db.jobs()).await?;
-                let job = jobs
-                    .iter()
-                    .find(|j| j["id"] == id)
+                let lookup = id.clone();
+                let job = self
+                    .database(move |db| db.job(&lookup))
+                    .await?
                     .context("Job unbekannt")?;
                 anyhow::ensure!(
                     ["finished", "failed", "interrupted"]
@@ -776,10 +858,10 @@ impl State {
             }
             "job.capture" | "job.log.read" => {
                 let id = r["id"].as_str().context("Job fehlt")?;
-                let jobs = self.database(|db| db.jobs()).await?;
-                let j = jobs
-                    .iter()
-                    .find(|j| j["id"] == id)
+                let lookup = id.to_string();
+                let j = self
+                    .database(move |db| db.job(&lookup))
+                    .await?
                     .context("Job unbekannt")?;
                 let path = self.cfg.state.join("jobs").join(format!("{id}.log"));
                 if r["method"] == "job.log.read" {
@@ -1347,19 +1429,22 @@ pub async fn serve(cfg: Config, config_path: PathBuf) -> Result<()> {
             }
             let _guard = monitor.gate.lock().await;
             if monitor.cfg.tmux_socket.exists() {
-                let Ok(Some(jobs)) = monitor
-                    .database(|db| {
-                        if active_jobs(db)?.is_empty() {
-                            Ok(Some(db.jobs()?))
-                        } else {
-                            Ok(None)
-                        }
-                    })
-                    .await
-                else {
+                if !matches!(
+                    monitor.database(|db| Ok(active_jobs(db)?.is_empty())).await,
+                    Ok(true)
+                ) {
                     continue;
+                }
+                let recorded_pane = |id: &str| {
+                    let db = monitor
+                        .db
+                        .lock()
+                        .map_err(|_| anyhow::anyhow!("DB-Sperre"))?;
+                    Ok(db
+                        .job(id)?
+                        .and_then(|job| job["pane"].as_str().map(str::to_string)))
                 };
-                if let Err(e) = runtime::cleanup_session(&monitor.cfg, &jobs).await {
+                if let Err(e) = runtime::cleanup_session(&monitor.cfg, recorded_pane).await {
                     eprintln!("Tmux-Aufraeumen: {e}");
                 }
             }
@@ -1431,6 +1516,7 @@ mod tests {
             argv: vec!["/usr/bin/true".into()],
             direct,
             resources: Some(vec!["project".into()]),
+            pane_marked: false,
         };
         fs::write(&path, serde_json::to_vec(&spec).unwrap()).unwrap();
         runtime::create_job_lease(&path).unwrap();
@@ -1577,6 +1663,392 @@ mod tests {
         assert_eq!(db.jobs().unwrap()[0]["state"], "finished");
         assert_eq!(db.jobs().unwrap()[0]["code"], 0);
         assert_eq!(db.events().unwrap()[0]["action"], "job.end");
+    }
+
+    fn add_history(state: &State, count: usize) {
+        let db = state.db.lock().unwrap();
+        let tx = db.0.unchecked_transaction().unwrap();
+        for n in 0..count {
+            tx.execute(
+                "INSERT INTO jobs(id,label,kind,state,created,ended,code)
+                 VALUES(?1,'newer','test','finished',?2,?2,0)",
+                rusqlite::params![format!("newer-{n}"), format!("2099-01-01T00:00:00.{n:06}Z")],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+    }
+
+    fn reopen(state: &State, max_running: usize) -> Arc<State> {
+        let mut cfg = state.cfg.clone();
+        cfg.max_running = max_running;
+        let preferences = Preferences::from_config(&cfg);
+        let db = Db::open(&cfg.state.join("test.db")).unwrap();
+        Arc::new(State::new(cfg, state.config_path.clone(), db, preferences))
+    }
+
+    async fn start(state: &State) -> Result<Value> {
+        state
+            .launch(
+                "next".into(),
+                "test",
+                vec!["/usr/bin/true".into()],
+                vec!["host:test".into()],
+                true,
+            )
+            .await
+    }
+
+    #[tokio::test]
+    async fn old_active_jobs_keep_control_beyond_the_history_limit() {
+        for newer in [499, 500, 501] {
+            for active in ["starting", "running", "unknown"] {
+                let temp = tempfile::tempdir().unwrap();
+                let state = state(temp.path());
+                let path = expired_job(&state, "old", true);
+                state
+                    .db
+                    .lock()
+                    .unwrap()
+                    .set_job("old", active, None, None)
+                    .unwrap();
+                add_history(&state, newer);
+
+                let limited = reopen(&state, 1);
+                let error = start(&limited).await.unwrap_err().to_string();
+                assert!(error.contains("Parallelitaetsgrenze"), "{newer}: {error}");
+                // Finished jobs do not count, so only the reservation blocks.
+                let state = reopen(&state, 2);
+                let error = start(&state).await.unwrap_err().to_string();
+                assert!(error.contains("Zielressource"), "{newer}: {error}");
+                assert!(state.db.lock().unwrap().jobs().unwrap().len() <= 500);
+                let listed = state.request(json!({"method":"jobs.list"})).await.unwrap();
+                let listed = listed.as_array().unwrap();
+                assert_eq!(listed.iter().filter(|job| job["id"] == "old").count(), 1);
+
+                runtime::write_job_file(&path, "result", "7").unwrap();
+                state.reconcile().await.unwrap();
+                state.reconcile().await.unwrap();
+                {
+                    let db = state.db.lock().unwrap();
+                    let old = db.job("old").unwrap().unwrap();
+                    assert_eq!((&old["state"], &old["code"]), (&json!("failed"), &json!(7)));
+                    assert_eq!(db.events().unwrap().len(), 1);
+                }
+                start(&state).await.unwrap();
+                for method in ["job.log.read", "job.ack", "job.log.clear"] {
+                    state
+                        .request(json!({"method":method,"id":"old","confirm":"old"}))
+                        .await
+                        .unwrap();
+                }
+            }
+        }
+    }
+
+    struct FakeTmux {
+        dir: PathBuf,
+    }
+    impl FakeTmux {
+        fn panes(&self, text: &str) {
+            fs::write(self.dir.join("panes"), text).unwrap();
+        }
+        fn reachable(&self, reachable: bool) {
+            let down = self.dir.join("down");
+            if reachable {
+                let _ = fs::remove_file(down);
+            } else {
+                fs::write(down, "").unwrap();
+            }
+        }
+        fn calls(&self, command: &str) -> usize {
+            fs::read_to_string(self.dir.join("calls"))
+                .unwrap_or_default()
+                .lines()
+                .filter(|line| line.split(' ').any(|word| word == command))
+                .count()
+        }
+        fn assert_no_signal(&self) {
+            for command in ["send-keys", "kill-pane", "kill-session", "respawn-pane"] {
+                assert_eq!(self.calls(command), 0, "{command}");
+            }
+        }
+    }
+
+    /// Records each call, answers pane queries and loses every start response.
+    fn tmux_state(root: &Path) -> (Arc<State>, FakeTmux) {
+        let dir = root.join("fake");
+        fs::create_dir(&dir).unwrap();
+        let script = dir.join("tmux");
+        let quoted = shell_words::quote(dir.to_str().unwrap()).into_owned();
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho \"$*\" >> {quoted}/calls\n[ ! -e {quoted}/down ] || exit 1\n\
+                 case \"$*\" in\n*new-window*) exit 1;;\n\
+                 *list-panes*|*display-message*) cat {quoted}/panes;;\nesac\n"
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+        // A parallel test may fork while the script is still open for writing.
+        // Linux then refuses to execute it until that child has called exec.
+        for _ in 0..100 {
+            if std::process::Command::new(&script).status().is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let fake = FakeTmux { dir };
+        fake.panes("");
+        let base = state(root);
+        let mut cfg = base.cfg.clone();
+        cfg.tmux_enabled = true;
+        cfg.tmux = script.display().to_string();
+        cfg.tmux_socket = root.join("private/tmux.sock");
+        let preferences = Preferences::from_config(&cfg);
+        let db = Db::open(&root.join("test.db")).unwrap();
+        let state = State::new(cfg, root.join("config"), db, preferences);
+        (Arc::new(state), fake)
+    }
+
+    async fn lost_start(state: &State) -> (String, PathBuf) {
+        assert!(start(state).await.is_err());
+        let id = active_jobs(&state.db.lock().unwrap()).unwrap()[0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let path = state.job_path(&id);
+        expire(&path);
+        (id, path)
+    }
+
+    fn expire(path: &Path) {
+        fs::File::open(path.with_extension("execution.lock"))
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(30))
+            .unwrap();
+    }
+
+    async fn listed(state: &Arc<State>, id: &str) -> Value {
+        let jobs = state.request(json!({"method":"jobs.list"})).await.unwrap();
+        let jobs = jobs.as_array().unwrap();
+        jobs.iter().find(|job| job["id"] == id).unwrap().clone()
+    }
+
+    fn detail(job: &Value) -> &str {
+        job["reconciliation"]["detail"].as_str().unwrap()
+    }
+
+    #[tokio::test]
+    async fn lost_start_response_is_reassigned_once_and_keeps_the_original_exit() {
+        for (code, expected) in [(0, "finished"), (9, "failed")] {
+            let temp = tempfile::tempdir().unwrap();
+            let (state, fake) = tmux_state(temp.path());
+            let (id, path) = lost_start(&state).await;
+            assert_eq!(listed(&state, &id).await["state"], "unknown");
+
+            let lease = runtime::try_job_lease(&path, true).unwrap().unwrap();
+            fake.panes(&format!("ansible-tui|%4|0||1|{id}|next [{id}]\n"));
+            state.reconcile().await.unwrap();
+            state.reconcile().await.unwrap();
+            let job = listed(&state, &id).await;
+            assert_eq!(
+                (&job["state"], &job["pane"]),
+                (&json!("running"), &json!("%4"))
+            );
+            assert_eq!(fake.calls("list-panes"), 1);
+            assert!(start(&state).await.is_err());
+            assert_eq!(fake.calls("new-window"), 1);
+
+            runtime::write_job_file(&path, "result", &code.to_string()).unwrap();
+            drop(lease);
+            state.reconcile().await.unwrap();
+            let job = listed(&state, &id).await;
+            assert_eq!(
+                (&job["state"], &job["code"]),
+                (&json!(expected), &json!(code))
+            );
+            fake.assert_no_signal();
+        }
+    }
+
+    #[tokio::test]
+    async fn unproven_tmux_jobs_stay_reserved_with_a_reason_until_confirmed_recovery() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, fake) = tmux_state(temp.path());
+        let (id, path) = lost_start(&state).await;
+        let recovery = json!({"method":"job.recover","id":id,"confirm":id});
+        let lease = runtime::try_job_lease(&path, true).unwrap().unwrap();
+        for (panes, reachable, reason) in [
+            // Matching window name, but the pane carries no or another job ID.
+            (
+                format!("ansible-tui|%4|0||1||next [{id}]\n"),
+                true,
+                "Kein Terminal",
+            ),
+            (
+                format!("ansible-tui|%4|0||1|other|next [{id}]\n"),
+                true,
+                "Kein Terminal",
+            ),
+            (
+                format!("ansible-tui|%4|0||1|{id}|renamed\n"),
+                true,
+                "Kein Terminal",
+            ),
+            (
+                format!("ansible-tui|%4|0||1|{id}|a [{id}]\nansible-tui|%5|0||1|{id}|b [{id}]\n"),
+                true,
+                "Mehrere Terminals",
+            ),
+            (String::new(), false, "nicht erreichbar"),
+        ] {
+            fake.panes(&panes);
+            fake.reachable(reachable);
+            state.reconcile().await.unwrap();
+            let job = listed(&state, &id).await;
+            assert!(job["pane"].is_null());
+            assert!(detail(&job).contains(reason), "{}", detail(&job));
+            assert!(state.request(recovery.clone()).await.is_err());
+        }
+        drop(lease);
+
+        // The test process stands in for a child that outlived its runner.
+        runtime::record_job_group(&path).unwrap();
+        state.reconcile().await.unwrap();
+        let job = listed(&state, &id).await;
+        assert_eq!(job["state"], "unknown");
+        assert!(detail(&job).contains("Prozessgruppe noch vorhanden"));
+        assert!(state.request(recovery.clone()).await.is_err());
+        fake.reachable(true);
+        let error = start(&state).await.unwrap_err().to_string();
+        assert!(error.contains("Zielressource"));
+        fake.assert_no_signal();
+
+        runtime::write_job_file(&path, "started", "2147483647").unwrap();
+        let (recovered, reconciled) =
+            tokio::join!(state.request(recovery.clone()), state.reconcile());
+        recovered.unwrap();
+        reconciled.unwrap();
+        assert!(state.request(recovery).await.is_err());
+        assert!(runtime::run_job(&path, &state.cfg).await.is_err());
+        state.reconcile().await.unwrap();
+        assert_eq!(listed(&state, &id).await["state"], "interrupted");
+        let recoveries = state
+            .db
+            .lock()
+            .unwrap()
+            .events()
+            .unwrap()
+            .iter()
+            .filter(|event| event["action"] == "job.recovered")
+            .count();
+        assert_eq!(recoveries, 1);
+        assert_eq!(fake.calls("new-window"), 1);
+        fake.assert_no_signal();
+    }
+
+    #[tokio::test]
+    async fn jobs_without_a_lease_need_documented_checks_and_no_live_pane() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, fake) = tmux_state(temp.path());
+        let path = state.job_path("old");
+        let spec = json!({"id":"old","cwd":temp.path(),"argv":["/usr/bin/true"]});
+        fs::write(&path, spec.to_string()).unwrap();
+        {
+            let db = state.db.lock().unwrap();
+            db.add_job("old", "old", "test").unwrap();
+            db.set_job("old", "unknown", Some("%4"), None).unwrap();
+        }
+        let confirmed = json!({"method":"job.recover","id":"old","confirm":"old",
+            "checked":["runner","children","target"]});
+        let error = state.request(confirmed.clone()).await.unwrap_err();
+        assert!(error.to_string().contains("Startfrist"));
+        state
+            .db
+            .lock()
+            .unwrap()
+            .0
+            .execute("UPDATE jobs SET created='2026-01-01T00:00:00Z'", [])
+            .unwrap();
+        state.reconcile().await.unwrap();
+        assert_eq!(
+            listed(&state, "old").await["reconciliation"]["legacy"],
+            true
+        );
+
+        fake.panes("ansible-tui|%4|1|0|1||old [old]\n");
+        for checked in [json!(null), json!(["runner", "target"])] {
+            let mut request = confirmed.clone();
+            request["checked"] = checked;
+            let error = state.request(request).await.unwrap_err().to_string();
+            assert!(error.contains("Kindprozessen"));
+        }
+        for panes in [
+            "ansible-tui|%4|0||1||old [old]\n",
+            "ansible-tui|%4|0||1||renamed\n",
+            "ansible-tui|%4|1|0|1||old [old]\nansible-tui|%5|1|0|1||copy [old]\n",
+            "unreadable\n",
+        ] {
+            fake.panes(panes);
+            assert!(state.request(confirmed.clone()).await.is_err(), "{panes}");
+        }
+        fake.reachable(false);
+        assert!(state.request(confirmed.clone()).await.is_err());
+        assert!(!path.with_extension("recovered").exists());
+        fake.reachable(true);
+
+        // The number may belong to another identified job after a tmux restart.
+        fake.panes("ansible-tui|%4|0||1|new|new [new]\n");
+        state.request(confirmed).await.unwrap();
+        assert!(runtime::run_job(&path, &state.cfg).await.is_err());
+        state.reconcile().await.unwrap();
+        let db = state.db.lock().unwrap();
+        assert_eq!(db.job("old").unwrap().unwrap()["state"], "interrupted");
+        let events = db.events().unwrap();
+        assert_eq!(events.len(), 1);
+        assert!(events[0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Bedienperson"));
+        fake.assert_no_signal();
+    }
+
+    #[tokio::test]
+    async fn session_cleanup_identifies_old_panes_beyond_the_history_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, fake) = tmux_state(temp.path());
+        {
+            let db = state.db.lock().unwrap();
+            db.add_job("old", "old", "test").unwrap();
+            db.set_job("old", "finished", Some("%4"), Some(0)).unwrap();
+        }
+        add_history(&state, 501);
+        let recorded = |id: &str| {
+            Ok(state
+                .db
+                .lock()
+                .unwrap()
+                .job(id)?
+                .and_then(|job| job["pane"].as_str().map(str::to_string)))
+        };
+        for panes in [
+            "1|%9|1|||old [old]\n",
+            "1|%4|1|||foreign\n",
+            "1|%4|0|1||old [old]\n",
+        ] {
+            fake.panes(panes);
+            runtime::cleanup_session(&state.cfg, recorded)
+                .await
+                .unwrap();
+            assert_eq!(fake.calls("if-shell"), 0, "{panes}");
+        }
+        fake.panes("1|%4|1|||old [old]\n");
+        runtime::cleanup_session(&state.cfg, recorded)
+            .await
+            .unwrap();
+        assert_eq!(fake.calls("if-shell"), 1);
     }
 
     #[test]

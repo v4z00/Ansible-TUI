@@ -193,13 +193,19 @@ def main():
             daemon.terminate()
             daemon.wait(timeout=5)
             with sqlite3.connect(state / 'catalog.sqlite3') as db:
-                db.execute("UPDATE jobs SET state='unknown' WHERE id=?", (slow['id'],))
+                db.execute("UPDATE jobs SET state='unknown', pane=NULL WHERE id=?", (slow['id'],))
             daemon = subprocess.Popen([*cmd, 'serve'], stdout=log, stderr=log)
             wait(lambda: api('status'))
             j = next(j for j in api('jobs.list') if j['id'] == id)
             assert j['acknowledged_at'] and j['state'] == 'failed' and j['code'] == 7
             assert mux('display-message', '-p', '-t', slow['pane'], '#{pane_dead}').strip() == '0'
-            wait(lambda: any(j['id'] == slow['id'] and j['state'] == 'running' for j in api('jobs.list')))
+            # A lost start response is matched by the job ID stored on the pane.
+            wait(
+                lambda: any(
+                    j['id'] == slow['id'] and j['state'] == 'running' and j['pane'] == slow['pane']
+                    for j in api('jobs.list')
+                )
+            )
             api('job.stop', id=slow['id'], confirm=slow['id'])
             wait(lambda: any(j['id'] == slow['id'] and j['state'] in ['failed', 'finished'] for j in api('jobs.list')))
             wait(lambda: 'ansible-tui' not in mux('list-sessions', '-F', '#{session_name}').splitlines())
