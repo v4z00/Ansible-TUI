@@ -1,3 +1,9 @@
+s0.3.5 – 2026-12-16
+Unter Debian lässt sich der signierte Stable-Installer über eine getrennt
+freigegebene GitHub-Datei starten. INSTALL.md beschreibt Bereitstellung,
+Optionen, Updates und Rückweg. Bestehende Installationen brauchen keine
+Anpassung; der Installer startet keinen Dienst neu.
+
 0.3.4 – 2026-12-16
 Laufende und unklare Aufträge bleiben unabhängig von der Zahl neuerer Aufträge
 unter Kontrolle. Logs, Quittierung und Terminalbereinigung erreichen auch

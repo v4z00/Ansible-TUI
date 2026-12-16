@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
 """Exercise Linux setup against local Git tags with real Cargo builds."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+
+import pytest
 
 
 REPOSITORY = "https://github.com/v4z00/Ansible-TUI.git"
 LOWERCASE_REPOSITORY = "https://github.com/v4z00/ansible-tui.git"
 INSTALLER = Path(__file__).resolve().parents[1] / "install.sh"
+DEBIAN_LAUNCHER = INSTALLER.with_name("install-debian.sh")
 PROGRAM = r"""
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -47,6 +52,82 @@ def run(*args, cwd=None, env=None, success=True):
     if (result.returncode == 0) != success:
         raise AssertionError(f"{args[0]} returned {result.returncode}\n{result.stdout}")
     return result.stdout
+
+
+@pytest.mark.parametrize(
+    ("selection", "ref"),
+    [
+        ((), "refs/heads/main"),
+        (("--branch", "feature/debian"), "refs/heads/feature/debian"),
+        (("--tag", "v0.3.4"), "refs/tags/v0.3.4"),
+    ],
+)
+def test_debian_launcher_pins_installer_and_cleans_up(tmp_path, selection, ref):
+    os_release = Path("/etc/os-release")
+    if not os_release.exists() or not {"ID=debian", 'ID="debian"'}.intersection(os_release.read_text().splitlines()):
+        pytest.skip("Debian entry point requires Debian")
+
+    stub = tmp_path / "curl"
+    stub.write_text(
+        f"#!{sys.executable}\n"
+        """
+import os
+from pathlib import Path
+import sys
+
+args = sys.argv[1:]
+assert args[0] == "-q" and "--location" not in args
+assert args[args.index("--url") + 1] == "https://api.github.com/repos/v4z00/Ansible-TUI/contents/install.sh"
+assert args[args.index("--data-urlencode") + 1] == "ref=" + os.environ["TEST_REF"]
+assert args[args.index("--header") + 1] == "Accept: application/vnd.github.raw"
+assert "GH_TOKEN" not in os.environ
+Path(args[args.index("--output") + 1]).write_bytes(Path(os.environ["TEST_PAYLOAD"]).read_bytes())
+print(os.environ["TEST_STATUS"], end="")
+"""
+    )
+    stub.chmod(0o700)
+    payload = tmp_path / "payload"
+    payload.write_text("""\
+[[ -z ${GH_TOKEN+x} && $(stat -c %a "$0") == 700 ]] || exit 1
+printf "verified setup: %s\\n" "$@"
+""")
+    work = tmp_path / "work"
+    work.mkdir()
+    env = {
+        **os.environ,
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "TMPDIR": str(work),
+        "GH_TOKEN": "fixture_must_not_be_reused",
+        "TEST_REF": ref,
+        "TEST_PAYLOAD": str(payload),
+        "TEST_STATUS": "200",
+    }
+
+    def invoke(sha256, *, success=True, **overrides):
+        output = run(
+            "bash",
+            str(DEBIAN_LAUNCHER),
+            *selection,
+            "--installer-sha256",
+            sha256,
+            "--",
+            "--check",
+            "--version",
+            "v0.3.4",
+            env=env | overrides,
+            success=success,
+        )
+        assert not list(work.iterdir())
+        return output
+
+    digest = hashlib.sha256(payload.read_bytes()).hexdigest()
+    assert invoke(digest).splitlines() == [
+        "verified setup: --check",
+        "verified setup: --version",
+        "verified setup: v0.3.4",
+    ]
+    assert "SHA-256 does not match" in invoke("0" * 64, success=False)
+    assert "HTTP 200" in invoke(digest, success=False, TEST_STATUS="302")
 
 
 def test_installer():

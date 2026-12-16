@@ -38,11 +38,11 @@
       "mode": "0644"
     },
     "CHANGELOG.de.txt": {
-      "sha256": "699b86c2ab9be4badc883a5e96b1d10eb51bcf08526be09db14cbba378c8ec2d",
+      "sha256": "00bdaa6f3976a3193d557236b93632c51d642ea2b889103da89a7b25c3d8a6ba",
       "mode": "0644"
     },
     "CHANGELOG.txt": {
-      "sha256": "bd58c0d273c0709b5da48a62fa32fe52e1a0b0942c8751bbeba3f5630478924b",
+      "sha256": "f0e1c6c459f97f671d1329b3fc7a1dc82da18a57fcb6f814ed4fb8a6b673df1b",
       "mode": "0644"
     },
     "Cargo.lock": {
@@ -53,16 +53,20 @@
       "sha256": "cd5b55c1adb57820e03ed50a3a24da1049f06171e75db97ad5274284dae35629",
       "mode": "0644"
     },
+    "INSTALL.md": {
+      "sha256": "f94bec3d6ad5d2880f9d764fdaea69532265c1518689d705b35b6f0a1c70f857",
+      "mode": "0644"
+    },
     "LICENSE": {
       "sha256": "05fc5c2cb768e145ac6e8a5a170e73e97ac86acb6d66e03431f620be701d0829",
       "mode": "0644"
     },
     "README.de.md": {
-      "sha256": "8c32bfee97c57e68db159d5cb869ec8ee3170e60b3de6105557508a8485ec6b9",
+      "sha256": "b1d1331926530a22af318794cc5d725d26ac5db6fe3d18fa77f740656fb55685",
       "mode": "0644"
     },
     "README.md": {
-      "sha256": "df9d34493d7a64c0128a5961b9e896d4ea487e5413058c6f437cd60a228099e0",
+      "sha256": "b991983d766c11dac82f80f1f09977a91cbf33a5ba9e1e333b825968fac7b4e0",
       "mode": "0644"
     },
     "SECURITY.md": {
@@ -92,6 +96,10 @@
     "docs/OPERATIONS.md": {
       "sha256": "880db06656419bc365e162d694b08aff6cbb300b1afb0b3026e1b95517bddb6a",
       "mode": "0644"
+    },
+    "install-debian.sh": {
+      "sha256": "39a165b21d2678fa6aa0590256902e2f860febbe07fc5b0c068c58197ad62e04",
+      "mode": "0755"
     },
     "install.sh": {
       "sha256": "82a3a10f734847a9f6a0e962b231dd068a5433d250f663b6f99cb9411621f3ad",
@@ -146,7 +154,7 @@
       "mode": "0644"
     },
     "tests/installer.py": {
-      "sha256": "4427d20ba273d8a44a58b0ce58141e5a14cbc0fb2b5fec7b8c85f9b41f172899",
+      "sha256": "0f1a4a6d39ae899e225f2ddbc2e9a0824cc745f9f3a7ecd0c8b7a6d0a4387ea8",
       "mode": "0644"
     },
     "tests/integration.py": {
