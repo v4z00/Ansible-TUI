@@ -15,8 +15,6 @@ signierte Release 0.3.3 installieren. Alle anderen Quellen werden abgelehnt;
 Signatur, Richtlinie und Sperrliste werden unverändert geprüft. Das mit 0.3.3
 gelieferte Setup lehnt diesen Tag weiterhin ab. Für 0.3.3 dieses install.sh aus
 dem vertrauenswürdigen Weg verwenden.
-
-s0.3.3 – 2026-12-15
 Nach Abbrüchen wird das Terminal wiederhergestellt. Die Erstkonfiguration wird atomar geschrieben.
 Unklare Aufträge behalten ihre Sperren bis zu einem verifizierten Ergebnis
 oder einer bestätigten Wiederherstellung. Diese prüft die Ausführungssperre
@@ -28,7 +26,7 @@ kanonische Datei vor der privaten Sicherung.
 CI installiert OpenSSH in den Debian-Jobs und prüft die gruppierte Dependabot-Konfiguration.
 CI prüft die Ruff-Regeln des Repositories und die Formatierung. Wöchentlich gruppierte Abhängigkeitsupdates zielen auf staging.
 
-s0.3.3 – 2026-12-06
+0.3.3 – 2026-12-16
 Installer und Updater prüfen SSH-signierte TUI-Release-Tags vor Checkout und Build. Vor dem Update die TUI-Release-Richtlinie bereitstellen.
 
 0.3.2 – 02.12.2026

@@ -12,8 +12,6 @@ Ansible-TUI.git and ansible-tui.git, so that the signed 0.3.3 release installs.
 All other origins are rejected; signature, policy and revocation checks are
 unchanged. The setup supplied with 0.3.3 still rejects that tag. Use this
 install.sh from your trusted channel for 0.3.3.
-
-s0.3.3 – 2026-12-15
 Terminal state is restored after interruptions. Initial configuration is written atomically.
 Unknown jobs retain their reservations until a verified result or confirmed
 recovery. Recovery checks the execution lease and local process state, records
@@ -25,7 +23,7 @@ taking the private backup.
 CI provisions OpenSSH in the Debian jobs and validates the grouped Dependabot configuration.
 CI checks repository Ruff settings and formatting. Weekly grouped dependency updates target staging.
 
-s0.3.3 – 2026-12-06
+0.3.3 – 2026-12-16
 The installer and updater verify SSH-signed TUI release tags before checkout or build. Provision the TUI release policy before updating.
 
 Ansible TUI changelog · German release notes in CHANGELOG.de.txt
