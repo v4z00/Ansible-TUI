@@ -6,7 +6,7 @@
 
 I use this terminal interface to pick an Ansible operation, check which hosts it will touch and find the result afterwards. It works with a regular Ansible project. On an [Ansible-Allgm controller](https://github.com/v4z00/Ansible-Allgm) it also reads the registered commands, their descriptions and the fields for each form.
 
-**[Debian quick install](INSTALL.md)** · Signed release setup, update and rollback.
+**[Debian quick install](INSTALL.md)** · Anonymous GitHub download, signed release setup, update and rollback.
 
 ## A first run
 

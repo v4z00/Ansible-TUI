@@ -76,11 +76,16 @@ from pathlib import Path
 import sys
 
 args = sys.argv[1:]
-assert args[0] == "-q" and "--location" not in args
-assert args[args.index("--url") + 1] == "https://api.github.com/repos/v4z00/Ansible-TUI/contents/install.sh"
-assert args[args.index("--data-urlencode") + 1] == "ref=" + os.environ["TEST_REF"]
-assert args[args.index("--header") + 1] == "Accept: application/vnd.github.raw"
+assert args[0] == "-q" and "--location" not in args and "-L" not in args
+assert "--header" not in args and "--data-urlencode" not in args
+assert args[args.index("--url") + 1] == (
+    "https://raw.githubusercontent.com/v4z00/Ansible-TUI/" + os.environ["TEST_REF"] + "/install.sh"
+)
 assert "GH_TOKEN" not in os.environ
+if os.environ["TEST_STATUS"] == "403":
+    assert "--fail" in args
+    print("403", end="")
+    sys.exit(22)
 Path(args[args.index("--output") + 1]).write_bytes(Path(os.environ["TEST_PAYLOAD"]).read_bytes())
 print(os.environ["TEST_STATUS"], end="")
 """
@@ -128,6 +133,19 @@ printf "verified setup: %s\\n" "$@"
     ]
     assert "SHA-256 does not match" in invoke("0" * 64, success=False)
     assert "HTTP 200" in invoke(digest, success=False, TEST_STATUS="302")
+    assert "Anonymous GitHub download failed" in invoke(digest, success=False, TEST_STATUS="403")
+    assert "Invalid GitHub ref" in run(
+        "bash",
+        str(DEBIAN_LAUNCHER),
+        "--branch",
+        "feature/../main",
+        "--installer-sha256",
+        digest,
+        "--",
+        "--check",
+        env=env,
+        success=False,
+    )
 
 
 def test_installer():

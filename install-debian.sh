@@ -7,6 +7,7 @@ unset GH_TOKEN
 umask 077
 
 readonly api=https://api.github.com/repos/v4z00/Ansible-TUI/contents/install.sh
+readonly raw=https://raw.githubusercontent.com/v4z00/Ansible-TUI
 
 die() { printf 'Ansible TUI Debian setup: %s\n' "$*" >&2; exit 1; }
 
@@ -64,10 +65,9 @@ trap 'exit 143' TERM
 installer="$work/install.sh"
 
 download() {
-    # -q ignores .curlrc. No redirects; only the fixed GitHub API receives headers.
+    # -q ignores .curlrc. Never follow redirects, particularly with authorization.
     curl -q --proto '=https' --tlsv1.2 --fail --silent --show-error \
-        --max-time 60 --max-filesize 131072 --output "$installer" --write-out '%{http_code}' \
-        --get --data-urlencode "ref=$ref" --url "$api" "$@"
+        --max-time 60 --max-filesize 131072 --output "$installer" --write-out '%{http_code}' "$@"
 }
 
 if [[ "$private" == yes ]]; then
@@ -78,10 +78,12 @@ if [[ "$private" == yes ]]; then
     [[ "$GH_TOKEN" =~ ^[A-Za-z0-9_]+$ ]] || die 'Invalid GitHub token format.'
     # printf is a Bash builtin. The header goes to curl over stdin, never argv or the environment.
     status=$(printf 'Accept: application/vnd.github.raw\nAuthorization: Bearer %s\n' "$GH_TOKEN" |
-        download --header @-) || die 'Authenticated GitHub download failed.'
+        download --header @- --get --data-urlencode "ref=$ref" --url "$api") ||
+        die 'Authenticated GitHub download failed.'
     unset GH_TOKEN
 else
-    status=$(download --header 'Accept: application/vnd.github.raw') ||
+    # The validated full ref distinguishes branches and tags, including names with slashes.
+    status=$(download --url "$raw/$ref/install.sh") ||
         die 'Anonymous GitHub download failed.'
 fi
 [[ "$status" == 200 ]] || die 'Expected an HTTP 200 response from GitHub.'

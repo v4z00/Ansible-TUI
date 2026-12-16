@@ -38,11 +38,11 @@
       "mode": "0644"
     },
     "CHANGELOG.de.txt": {
-      "sha256": "00bdaa6f3976a3193d557236b93632c51d642ea2b889103da89a7b25c3d8a6ba",
+      "sha256": "da2a24acc593bb75ca8d956db5a4519046ea456003b759aedba6ca616aeac40c",
       "mode": "0644"
     },
     "CHANGELOG.txt": {
-      "sha256": "f0e1c6c459f97f671d1329b3fc7a1dc82da18a57fcb6f814ed4fb8a6b673df1b",
+      "sha256": "184e86f6f5d5f8cb28cc03abc9b08340fb6dd70d0d5b848dec4e1550d02abb40",
       "mode": "0644"
     },
     "Cargo.lock": {
@@ -54,7 +54,7 @@
       "mode": "0644"
     },
     "INSTALL.md": {
-      "sha256": "f94bec3d6ad5d2880f9d764fdaea69532265c1518689d705b35b6f0a1c70f857",
+      "sha256": "3cc4b141a005637c7d0aa66945dca3899ee2229f78b8a4976e89ef61fbb6a4db",
       "mode": "0644"
     },
     "LICENSE": {
@@ -62,11 +62,11 @@
       "mode": "0644"
     },
     "README.de.md": {
-      "sha256": "b1d1331926530a22af318794cc5d725d26ac5db6fe3d18fa77f740656fb55685",
+      "sha256": "90a523305db08d0eac74042e3f7e2ca2656daacb987c6ccea8848f2ed0df911b",
       "mode": "0644"
     },
     "README.md": {
-      "sha256": "b991983d766c11dac82f80f1f09977a91cbf33a5ba9e1e333b825968fac7b4e0",
+      "sha256": "b81441697eea04e3bb10d2f3dd8ac7f91609dc026b540ec293609475661bda19",
       "mode": "0644"
     },
     "SECURITY.md": {
@@ -98,7 +98,7 @@
       "mode": "0644"
     },
     "install-debian.sh": {
-      "sha256": "39a165b21d2678fa6aa0590256902e2f860febbe07fc5b0c068c58197ad62e04",
+      "sha256": "b845e7ebdf8856363faff94d90b339f88eb8593b95d88d100418086aaa3ddeda",
       "mode": "0755"
     },
     "install.sh": {
@@ -154,7 +154,7 @@
       "mode": "0644"
     },
     "tests/installer.py": {
-      "sha256": "0f1a4a6d39ae899e225f2ddbc2e9a0824cc745f9f3a7ecd0c8b7a6d0a4387ea8",
+      "sha256": "f6ff67567ef6f2c8ea029a6d90164a4b22080935129c620fe1a0e12935fe3bff",
       "mode": "0644"
     },
     "tests/integration.py": {

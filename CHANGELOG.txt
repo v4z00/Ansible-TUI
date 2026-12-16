@@ -1,6 +1,7 @@
 s0.3.5 – 2026-12-16
 Debian users can launch signed Stable setup from a separately approved GitHub
 installer. INSTALL.md describes provisioning, options, updates and rollback.
+Public downloads use GitHub Raw without consuming the Contents API quota.
 Existing installations need no changes; no service is restarted by setup.
 
 0.3.4 – 2026-12-16

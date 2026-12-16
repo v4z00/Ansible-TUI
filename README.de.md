@@ -8,7 +8,7 @@ Hallöchen, mit Ansible TUI bediene ich Ansible direkt im Terminal. Ich kann Pla
 
 Auf einem Controller mit [Ansible-Allgm](https://github.com/v4z00/Ansible-Allgm) zeigt die TUI auch die dort registrierten Befehle und ihre Beschreibungen. Du kannst sie ebenso mit einem eigenständigen Ansible-Projekt verwenden.
 
-**[Debian-Schnellinstallation](INSTALL.md)** · Signierter Release, Update und Rückweg.
+**[Debian-Schnellinstallation](INSTALL.md)** · Anonymer GitHub-Download, signierter Release, Update und Rückweg.
 
 ## So sieht ein erster Durchlauf aus
 

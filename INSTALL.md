@@ -29,10 +29,11 @@ With `INSTALLER_SHA256` set to that approved value:
 bash ./install-debian.sh --installer-sha256 "$INSTALLER_SHA256" -- --project /path/to/ansible-project
 ```
 
-The public download is anonymous. The launcher fetches `install.sh`, checks
-its SHA-256 and runs it from a private temporary directory. Setup separately
-verifies the SSH-signed Stable tag against the provisioned policy before it
-checks out or builds code.
+The public download uses `raw.githubusercontent.com` anonymously, without a
+Contents API request. The launcher fetches `install.sh` at the validated branch
+or tag, checks its SHA-256 and runs it from a private temporary directory. Setup
+separately verifies the SSH-signed Stable tag against the provisioned policy
+before it checks out or builds code.
 
 ### Options
 
@@ -40,7 +41,7 @@ checks out or builds code.
 | --- | --- |
 | `--installer-sha256 SHA256` | Required lowercase SHA-256 of the approved `install.sh` bytes. |
 | `--branch NAME` / `--tag TAG` | Select where to fetch `install.sh`. Default: `main`. Supply only one. Selecting a branch (including `staging`) never selects a build from that branch. |
-| `--private` | Prompt with hidden input for API access. Create a GitHub **fine-grained PAT** for owner `v4z00`, limited to repository `Ansible-TUI`, **Contents: Read-only**, with a short expiry. The token is used once for the fixed GitHub API endpoint and is not passed to Git, Cargo or setup. Signed Git tags must be independently readable through the existing Git transport; the API token doesn't configure private Git access. |
+| `--private` | Use the GitHub Contents API and prompt with hidden input. Create a GitHub **fine-grained PAT** for owner `v4z00`, limited to repository `Ansible-TUI`, **Contents: Read-only**, with a short expiry. The token is used once at the fixed API endpoint, without redirects, and is not passed to Git, Cargo or setup. Signed Git tags must be independently readable through the existing Git transport; the API token doesn't configure private Git access. |
 
 | After `--` | Meaning |
 | --- | --- |
