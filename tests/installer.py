@@ -9,6 +9,7 @@ import tempfile
 
 
 REPOSITORY = "https://github.com/v4z00/Ansible-TUI.git"
+LOWERCASE_REPOSITORY = "https://github.com/v4z00/ansible-tui.git"
 INSTALLER = Path(__file__).resolve().parents[1] / "install.sh"
 PROGRAM = r"""
 fn main() {
@@ -97,7 +98,7 @@ def test_installer():
             "XDG_CONFIG_HOME": str(root / "xdg config"),
         }
 
-        def tag(tag_name, *, broken=False, key=signer, module="TUI"):
+        def tag(tag_name, *, broken=False, key=signer, module="TUI", origin=REPOSITORY):
             version = tag_name[1:].split("-", 1)[0]
             (remote / "Cargo.toml").write_text(
                 f'[package]\nname = "ansible-tui"\nversion = "{version}"\nedition = "2021"\n'
@@ -120,7 +121,7 @@ def test_installer():
                     {
                         "schema": "ansible-controller-release-v1",
                         "module": module,
-                        "origin": REPOSITORY,
+                        "origin": origin,
                         "channel": "stable",
                         "tag": tag_name,
                     }
@@ -166,8 +167,9 @@ def test_installer():
         assert run(str(launcher), "--version").strip() == "ansible-tui 0.2.9"
         assert "Installiert: v0.2.9" in run(str(updater), "--check", env=env)
 
-        for tag_name in ("v0.2.10", "v1.0.0-rc1"):
-            tag(tag_name)
+        # The installed setup comes from v0.2.9 and must accept the other spelling.
+        tag("v0.2.10", origin=LOWERCASE_REPOSITORY)
+        tag("v1.0.0-rc1")
         assert "v0.2.10" in run(str(updater), "--check", env=env)
         run(str(updater), env=env)
         assert run(str(launcher), "--version").strip() == "ansible-tui 0.2.10"
@@ -189,6 +191,30 @@ def test_installer():
             output = run(str(updater), "--version", version, env=env, success=False)
             assert message in output and "Lade und baue" not in output
             assert not (prefix / "releases" / version).exists()
+        for patch, origin in enumerate(
+            (
+                "https://github.com/foreign/ansible-tui.git",
+                "https://github.com/v4z00/other.git",
+                "https://github.com/v4z00/ansible-tui.git/other",
+                "https://example.invalid/v4z00/ansible-tui.git",
+                "http://github.com/v4z00/ansible-tui.git",
+                "https://github.com/v4z00/ansible-tui",
+                "https://github.com/v4z00/ANSIBLE-TUI.git",
+                "https://github.com/V4Z00/ansible-tui.git",
+                [REPOSITORY, LOWERCASE_REPOSITORY],
+            ),
+            start=20,
+        ):
+            version = f"v0.2.{patch}"
+            tag(version, origin=origin)
+            output = run(str(updater), "--version", version, env=env, success=False)
+            assert "unexpected signed release metadata" in output and "Lade und baue" not in output, origin
+            assert not (prefix / "releases" / version).exists()
+        # The accepted lowercase spelling does not relax the signature check.
+        tag("v0.2.30", key=foreign, origin=LOWERCASE_REPOSITORY)
+        output = run(str(updater), "--version", "v0.2.30", env=env, success=False)
+        assert "Release verification failed" in output and "Lade und baue" not in output
+        assert run(str(launcher), "--version").strip() == "ansible-tui 0.2.10"
         revoked.write_text(signer.with_suffix(".pub").read_text())
         output = run(str(updater), "--version", "v0.2.10", "--check", env=env, success=False)
         assert "Release verification failed" in output
@@ -197,7 +223,8 @@ def test_installer():
         assert "verändert" in run(str(updater), "--version", "v0.2.10", "--check", env=env, success=False)
         print(
             "PASS: Erstinstallation, Tags, Update, Wiederholung, Fremdbefehl, "
-            "Versionsschutz, fremde und gesperrte Schlüssel, unsignierte Tags, unpassende Metadaten und "
+            "Versionsschutz, fremde und gesperrte Schlüssel, unsignierte Tags, unpassende Metadaten, "
+            "beide Repo-Schreibweisen, Fremdorigins und "
             "fehlgeschlagener Build"
         )
 

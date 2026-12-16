@@ -88,7 +88,26 @@ job.close {id,confirm:id}: nur abgeschlossen UND zugehoerige beendete Pane;
  Pane-ID/Fenstername mit Job-ID werden geprueft. Keine Jobs loeschen.
 events.clear {confirm:"clear-events"}: Ereignisse entfernen; ein neues
  events.cleared dokumentiert die Aktion. Jobs/Quittierungen/Dateilogs erhalten.
-Antwort dieser vier Methoden: {maintenance:true,message:...}.
+job.recover {id,confirm:id}: Gibt einen Auftrag ohne verifiziertes Ergebnis
+ nach Ablauf der Startfrist (15 Sekunden) nur frei, wenn die Ausführungssperre
+ erworben werden kann und der Auftrag entweder nicht gestartet wurde oder seine
+ lokale Prozessgruppe nachweislich nicht mehr existiert. Vor dem Bestätigen
+ auch prüfen, dass abgekoppelte Prozesse und entfernte Arbeiten beendet sind.
+ Beispiel: ansible-tui api '{"method":"job.recover","id":"JOB-ID","confirm":"JOB-ID"}'
+ Der Zustand wird interrupted ohne Exitcode, mit Ereignis job.recovered.
+ Es werden keine Signale gesendet und Aufträge nicht erneut gestartet.
+ Zeitablauf, fehlende Pane, fehlgeschlagene Prozessprüfung und gehaltene Sperren
+ allein führen zu keiner Freigabe.
+ Alte Aufträge ohne Ausführungssperre benötigen zusätzlich
+ "checked":["runner","children","target"]. Damit bestätigt die Bedienperson, dass
+ Runner, Kindprozesse und Arbeiten auf Zielsystemen beendet sind. Bei tmux-
+ Aufträgen muss die private Sitzung lesbar sein und darf keine laufende,
+ umbenannte oder doppelte Pane des Auftrags zeigen. Das Ereignis hält dies fest.
+jobs.list: reconciliation {detail,legacy} bei aktiven Aufträgen nach dem ersten
+ Abgleich; detail nennt den Grund für fehlende Zuordnung/Ergebnis oder ist leer.
+ Geliefert werden die neuesten 500 Aufträge und alle älteren aktiven Aufträge.
+ Methoden mit Auftrags-ID erreichen auch ältere Aufträge.
+Antwort dieser fünf Methoden: {maintenance:true,message:...}.
 job.log.read liefert bei fehlendem/geleertem Log {output:""}.
 SQLite erhaelt additive Tabelle job_acknowledgements(job,at), user_version 2;
 keine bestehenden job-Spalten umbenannt/entfernt. Keine neue Pflegequelle.
@@ -105,9 +124,16 @@ Dienst beendet nur die Ansible-TUI-Sitzung ohne aktive/unklare Jobs, UI oder Cli
 
 ERWEITERUNG 0.2.0
 settings.get/update: docker_enabled, tmux_enabled und ssh_enabled.
-Bei ausgeschaltetem tmux verlangt die Auftrags-API terminal:true und liefert
+Bei ausgeschaltetem tmux verlangt die Auftrags-API terminal:true und
+runner_protocol:2 (run-job ab ansible-tui 0.3.4). Andere Clients werden vor jeder
+Reservierung abgelehnt. Die API liefert
 {id,direct_path}. Die TUI fuehrt diese vorbereitete Auftragsdatei im lokalen
-Terminal ueber run-job einmal aus. Ein nicht uebernommener Start laeuft ab.
+Terminal ueber run-job einmal aus. Ein nachweislich nicht übernommener Start
+ wird nach der Startfrist gesperrt und protokolliert (job.handoff.expired).
+control.start lehnt mehrere Limitoptionen ab, auch gemischte Schreibweisen
+ mit --limit, -l und direkt angehängtem Wert.
+compose.edit sperrt den Host und den kanonischen Dateipfad, bevor die private
+ Sicherung erstellt wird. Pfad-Aliasse zu anderen Hosts werden abgelehnt.
 playbook.start {playbook, limit?, check?, terminal?} fuer Standardprojekte.
 Der Pfad muss im Katalog liegen. check:true setzt --check, limit setzt --limit.
 Inventory stammt aus dem Projekt oder der expliziten inventory-Konfiguration.

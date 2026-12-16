@@ -2,7 +2,13 @@ use crate::config::Config;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{os::unix::fs::PermissionsExt, path::Path, process::Stdio};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{ErrorKind, Write},
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    path::Path,
+    process::Stdio,
+};
 use tokio::{io::AsyncReadExt, process::Command};
 
 pub async fn output(mut cmd: Command, seconds: u64) -> Result<String> {
@@ -85,32 +91,123 @@ pub async fn leave_ui(cfg: &Config) -> Result<()> {
     }
     Ok(())
 }
+struct JobPane {
+    id: String,
+    dead: bool,
+    code: Option<i32>,
+    owned: bool,
+    job: String,
+    window: String,
+}
+// tmux 3.5a maps literal tabs in formats to underscores. Use printable
+// separators with free-form names last so a name may contain the separator.
+const JOB_PANE: &str =
+    "#{session_name}|#{pane_id}|#{pane_dead}|#{pane_dead_status}|#{@mjh_owned}|#{@mjh_job}|#{window_name}";
+
+fn parse_job_pane(line: &str) -> Option<JobPane> {
+    let fields: Vec<_> = line.trim_end_matches(['\r', '\n']).splitn(7, '|').collect();
+    let [session, id, dead, code, owned, job, window] = fields.as_slice() else {
+        return None;
+    };
+    (*session == "ansible-tui"
+        && id.strip_prefix('%').is_some_and(|number| {
+            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+        })
+        && matches!(*dead, "0" | "1"))
+    .then(|| JobPane {
+        id: id.to_string(),
+        dead: *dead == "1",
+        code: code.parse().ok(),
+        owned: *owned == "1",
+        job: job.to_string(),
+        window: window.to_string(),
+    })
+}
+impl JobPane {
+    fn names(&self, id: &str) -> bool {
+        self.window.ends_with(&format!(" [{id}]"))
+    }
+    /// New jobs carry their ID as a pane option. The window name only
+    /// identifies a job whose readable specification predates that option.
+    fn verify_owner(&self, cfg: &Config, id: &str) -> Result<()> {
+        anyhow::ensure!(
+            self.names(id) && (self.job == id || self.job.is_empty()),
+            "Terminal gehoert nicht zum ausgewaehlten Auftrag"
+        );
+        anyhow::ensure!(self.owned, "Terminal nicht als eigenes markiert");
+        if self.job.is_empty() {
+            let path = cfg.state.join("jobs").join(format!("{id}.json"));
+            let spec: JobSpec = read_job_file(&path)
+                .and_then(|text| text.context("Datei fehlt"))
+                .and_then(|text| Ok(serde_json::from_str(&text)?))
+                .context("Terminal ohne Auftragskennung und Auftragsdatei nicht pruefbar")?;
+            anyhow::ensure!(
+                spec.id == id && !spec.pane_marked,
+                "Terminal ohne erwartete Auftragskennung"
+            );
+        }
+        Ok(())
+    }
+}
 pub async fn job_terminal(cfg: &Config, pane: &str, id: &str) -> Result<(bool, Option<i32>)> {
     let mut command = tmux(cfg);
-    command.args([
-        "display-message",
-        "-p",
-        "-t",
-        pane,
-        "#{session_name}|#{pane_dead}|#{pane_dead_status}|#{window_name}",
-    ]);
+    command.args(["display-message", "-p", "-t", pane, JOB_PANE]);
     let result = output(command, 5)
         .await
         .context("Auftragsterminal ist nicht mehr erreichbar")?;
-    // tmux 3.5a maps literal tabs in formats to underscores. Use printable
-    // separators with free-form names last so a name may contain the separator.
-    let mut fields = result.trim_end_matches(['\r', '\n']).splitn(4, '|');
-    let session = fields.next();
-    let dead = fields.next().context("Terminalstatus fehlt")?;
-    let code = fields.next().and_then(|status| status.parse().ok());
-    let window = fields.next().context("Terminalname fehlt")?;
+    let found = parse_job_pane(&result)
+        .filter(|found| found.id == pane)
+        .context("Terminal gehoert nicht zum ausgewaehlten Auftrag")?;
+    found.verify_owner(cfg, id)?;
+    Ok((found.dead, found.code))
+}
+async fn job_panes(cfg: &Config) -> Result<Vec<JobPane>> {
+    let mut command = tmux(cfg);
+    command.args(["list-panes", "-s", "-t", "=ansible-tui", "-F", JOB_PANE]);
+    output(command, 3)
+        .await
+        .context("tmux-Socket oder Ansible-TUI-Sitzung nicht erreichbar")?
+        .lines()
+        .map(|line| parse_job_pane(line).context("tmux-Paneliste unlesbar"))
+        .collect()
+}
+/// Find the one live pane of a job. The error names why no pane was assigned.
+pub async fn find_job_pane(cfg: &Config, id: &str) -> Result<String> {
+    let panes = job_panes(cfg).await?;
+    let mut matching = panes
+        .iter()
+        .filter(|pane| pane.names(id) && (pane.job == id || pane.job.is_empty()));
+    let pane = match (matching.next(), matching.next()) {
+        (Some(pane), None) => pane,
+        (None, _) => bail!("Kein Terminal mit passender Auftragskennung gefunden"),
+        _ => bail!("Mehrere Terminals passen zum Auftrag"),
+    };
+    pane.verify_owner(cfg, id)?;
+    anyhow::ensure!(!pane.dead, "Auftragsterminal beendet, Ergebnis fehlt");
+    Ok(pane.id.clone())
+}
+/// Jobs without an execution lease: require a readable pane list in which
+/// neither a matching window nor the recorded pane can still run the job.
+pub async fn ensure_legacy_pane_ended(
+    cfg: &Config,
+    id: &str,
+    recorded: Option<&str>,
+) -> Result<()> {
+    let panes = job_panes(cfg).await?;
+    let related: Vec<_> = panes
+        .iter()
+        .filter(|pane| {
+            pane.job == id
+                || pane.window.contains(&format!("[{id}]"))
+                || (recorded == Some(&pane.id) && pane.job.is_empty())
+        })
+        .collect();
+    anyhow::ensure!(related.len() < 2, "Mehrere Terminals passen zum Auftrag");
     anyhow::ensure!(
-        session == Some("ansible-tui")
-            && matches!(dead, "0" | "1")
-            && window.ends_with(&format!("[{id}]")),
-        "Terminal gehoert nicht zum ausgewaehlten Auftrag"
+        related.iter().all(|pane| pane.dead),
+        "Zugeordnetes Terminal laeuft noch oder wurde umbenannt"
     );
-    Ok((dead == "1", code))
+    Ok(())
 }
 pub async fn tmux_ready(cfg: &Config) -> Result<()> {
     let mut c = tmux(cfg);
@@ -120,6 +217,8 @@ pub async fn tmux_ready(cfg: &Config) -> Result<()> {
         .context("tmux-Sitzung fehlt. Mit ansible-tui eine Verwaltung oeffnen.")?;
     Ok(())
 }
+const ANCHOR: &str = "@mjh_anchor_pane";
+
 pub async fn session(cfg: &Config) -> Result<()> {
     if let Some(parent) = cfg.tmux_socket.parent() {
         std::fs::create_dir_all(parent)?;
@@ -134,6 +233,9 @@ pub async fn session(cfg: &Config) -> Result<()> {
     c.args([
         "new-session",
         "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
         "-s",
         "ansible-tui",
         "-n",
@@ -145,7 +247,11 @@ pub async fn session(cfg: &Config) -> Result<()> {
         std::env::current_exe()?.display().to_string(),
         "idle".into(),
     ]));
-    output(c, 5).await?;
+    let anchor = output(c, 5).await?.trim().to_string();
+    let mut mark = tmux(cfg);
+    // Splits inherit window options. Name the one idle pane on itself.
+    mark.args(["set-option", "-p", "-t", &anchor, ANCHOR, &anchor]);
+    output(mark, 5).await?;
     for args in [
         ["set-option", "-t", "ansible-tui", "mouse", "on"],
         [
@@ -153,13 +259,6 @@ pub async fn session(cfg: &Config) -> Result<()> {
             "-t",
             "ansible-tui:Bereit",
             "@mjh_owned",
-            "1",
-        ],
-        [
-            "set-window-option",
-            "-t",
-            "ansible-tui:Bereit",
-            "@mjh_anchor",
             "1",
         ],
         [
@@ -183,7 +282,13 @@ pub async fn session(cfg: &Config) -> Result<()> {
     }
     Ok(())
 }
-pub async fn new_window(cfg: &Config, name: &str, argv: &[String], cwd: &Path) -> Result<String> {
+pub async fn new_window(
+    cfg: &Config,
+    name: &str,
+    job: Option<&str>,
+    argv: &[String],
+    cwd: &Path,
+) -> Result<String> {
     session(cfg).await?;
     let mut c = tmux(cfg);
     c.args([
@@ -220,6 +325,13 @@ pub async fn new_window(cfg: &Config, name: &str, argv: &[String], cwd: &Path) -
     let mut remain = tmux(cfg);
     remain.args(["set-window-option", "-t", &pane, "remain-on-exit", "on"]);
     output(remain, 5).await?;
+    if let Some(job) = job {
+        // Publish the identity before the runner starts, so that a lost
+        // response can be matched to exactly this pane.
+        let mut identity = tmux(cfg);
+        identity.args(["set-option", "-p", "-t", &pane, "@mjh_job", job]);
+        output(identity, 5).await?;
+    }
     let mut start = tmux(cfg);
     start.args(["respawn-pane", "-k", "-t", &pane, "-c"]);
     start.arg(cwd);
@@ -246,15 +358,12 @@ pub async fn show_tmux_return_hint(cfg: &Config) -> Result<()> {
 
 /// Stop only the Ansible TUI session when no UI, job, client or foreign live pane needs it.
 /// The next open/job recreates it. Never kill the tmux server or another session.
-pub async fn cleanup_session(cfg: &Config, jobs: &[Value]) -> Result<()> {
-    if jobs.iter().any(|j| {
-        matches!(
-            j["state"].as_str(),
-            Some("running" | "starting" | "unknown")
-        )
-    }) {
-        return Ok(());
-    }
+/// The caller has verified under the launch gate that no job is active.
+/// `recorded_pane` looks up one job ID and is independent of the history limit.
+pub async fn cleanup_session(
+    cfg: &Config,
+    recorded_pane: impl Fn(&str) -> Result<Option<String>>,
+) -> Result<()> {
     let mut clients = tmux(cfg);
     clients.args(["list-clients", "-t", "=ansible-tui", "-F", "#{client_name}"]);
     let Ok(client_names) = output(clients, 3).await else {
@@ -270,7 +379,7 @@ pub async fn cleanup_session(cfg: &Config, jobs: &[Value]) -> Result<()> {
         "-t",
         "=ansible-tui",
         "-F",
-        "#{session_created}|#{pane_id}|#{pane_dead}|#{@mjh_owned}|#{@mjh_anchor}|#{window_name}",
+        "#{session_created}|#{pane_id}|#{pane_dead}|#{@mjh_owned}|#{@mjh_anchor_pane}|#{window_name}",
     ]);
     let Ok(text) = output(panes, 3).await else {
         return Ok(());
@@ -298,12 +407,16 @@ pub async fn cleanup_session(cfg: &Config, jobs: &[Value]) -> Result<()> {
         }
         snapshot.push_str(&format!("{pane}={dead}|"));
         created = born.to_string();
-        if *anchor == "1" {
+        if anchor == pane {
             continue;
         }
-        let known = jobs.iter().any(|j| {
-            j["pane"] == *pane && name.ends_with(&format!("[{}]", j["id"].as_str().unwrap_or("")))
-        });
+        let known = match name
+            .strip_suffix(']')
+            .and_then(|name| name.rsplit_once(" ["))
+        {
+            Some((_, id)) => recorded_pane(id)?.as_deref() == Some(*pane),
+            None => false,
+        };
         if *dead != "1" || !(*owned == "1" || known || *name == "Shell") {
             return Ok(());
         }
@@ -577,13 +690,25 @@ pub fn valid_object(id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Contract between the coordinator and the binary that runs a foreground job.
+/// Version 2 takes the execution lease and honors start and recovery markers.
+pub const RUNNER_PROTOCOL: u64 = 2;
+
 #[derive(Serialize, Deserialize)]
 pub struct JobSpec {
     pub id: String,
     pub cwd: std::path::PathBuf,
+    // Runners up to 0.3.3 require `argv` and ignore the execution lease. The
+    // renamed field makes them refuse the job instead of running it unfenced.
+    #[serde(rename = "command", alias = "argv")]
     pub argv: Vec<String>,
     #[serde(default)]
     pub direct: bool,
+    // Missing on jobs issued before both launch modes shared an execution fence.
+    pub resources: Option<Vec<String>>,
+    // Set when the launcher publishes the job ID as a tmux pane option.
+    #[serde(default)]
+    pub pane_marked: bool,
 }
 fn navigation_hint(windows: &str) -> String {
     let mut live = windows.lines().filter_map(|line| {
@@ -629,23 +754,89 @@ fn install_strategy(cfg: &Config) -> Result<std::path::PathBuf> {
     }
     Ok(directory)
 }
-/// Acquire the execution lease of a direct job. The coordinator uses the
-/// same lock when finalizing an abandoned launch.
-pub fn direct_lock(path: &Path) -> Result<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    Ok(std::fs::OpenOptions::new()
-        .create(true)
+pub fn create_job_lease(path: &Path) -> Result<()> {
+    OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(path.with_extension("execution.lock"))?;
+    Ok(())
+}
+
+pub fn try_job_lease(path: &Path, guarded: bool) -> Result<Option<File>> {
+    let lease = OpenOptions::new()
+        .create(!guarded)
         .truncate(false)
         .read(true)
         .write(true)
         .mode(0o600)
-        .open(path.with_extension("direct.lock"))?)
+        .open(path.with_extension(if guarded {
+            "execution.lock"
+        } else {
+            "direct.lock"
+        }))?;
+    match fs2::FileExt::try_lock_exclusive(&lease) {
+        Ok(()) => Ok(Some(lease)),
+        Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
+            Ok(None)
+        }
+        Err(error) => Err(error.into()),
+    }
 }
-pub fn write_result(path: &Path, code: i32) -> Result<()> {
-    let temp = path.with_extension("result.tmp");
-    std::fs::write(&temp, code.to_string())?;
-    std::fs::rename(temp, path.with_extension("result"))?;
+
+pub fn read_job_file(path: &Path) -> Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub fn write_job_file(path: &Path, extension: &str, value: &str) -> Result<()> {
+    let temp = path.with_extension(format!("{extension}.tmp"));
+    let mut file = OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .mode(0o600)
+        .open(&temp)?;
+    file.write_all(value.as_bytes())?;
+    file.sync_all()?;
+    fs::rename(temp, path.with_extension(extension))?;
+    sync_job_directory(path)
+}
+
+pub fn sync_job_directory(path: &Path) -> Result<()> {
+    File::open(path.parent().context("Auftragsverzeichnis fehlt")?)?.sync_all()?;
     Ok(())
+}
+
+pub(crate) fn record_job_group(path: &Path) -> Result<()> {
+    // getpgrp has no arguments and returns the calling process's group.
+    let group = unsafe { libc::getpgrp() };
+    anyhow::ensure!(group > 1, "Prozessgruppe nicht verifizierbar");
+    // Publish before spawning anything. Once published this attempt may have
+    // started, even if the wrapper dies before collecting an exit status.
+    write_job_file(path, "started", &group.to_string())
+}
+
+pub fn job_group_is_gone(marker: &str) -> Result<bool> {
+    let group = marker
+        .parse::<libc::pid_t>()
+        .ok()
+        .filter(|&group| group > 1)
+        .context("Prozessgruppe nicht verifizierbar")?;
+    // Signal 0 checks the group without sending a signal. A permission error
+    // means the group exists, including processes not visible in ps output.
+    if unsafe { libc::kill(-group, 0) } == 0 {
+        return Ok(false);
+    }
+    let error = std::io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::ESRCH) => Ok(true),
+        Some(libc::EPERM) => Ok(false),
+        _ => Err(error).context("Prozessgruppe nicht verifizierbar"),
+    }
 }
 async fn enable_docker_adapter(
     command: &mut Command,
@@ -755,23 +946,29 @@ pub async fn run_job(path: &Path, cfg: &Config) -> Result<i32> {
     if spec.argv.is_empty() {
         bail!("Leerer Auftrag")
     }
-    let _lease = if spec.direct {
-        use fs2::FileExt;
-        let lease = direct_lock(path)?;
-        lease
-            .try_lock_exclusive()
-            .context("Auftrag laeuft bereits")?;
-        anyhow::ensure!(
-            !path.with_extension("result").exists(),
-            "Auftrag ist bereits abgeschlossen"
-        );
-        // Ctrl+C goes to the foreground command. Keep this wrapper alive to
-        // record its result, including signal termination.
-        let interrupts = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-        Some((lease, interrupts))
-    } else {
-        None
-    };
+    let guarded = spec.resources.is_some();
+    // A monitor probe also takes the lease briefly. Give the handoff a
+    // bounded chance to claim it rather than failing on that probe alone.
+    let lease = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        loop {
+            if let Some(lease) = try_job_lease(path, guarded)? {
+                return Ok::<_, anyhow::Error>(lease);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .context("Auftrag laeuft bereits oder wird geprueft")??;
+    anyhow::ensure!(
+        read_job_file(&path.with_extension("result"))?.is_none()
+            && read_job_file(&path.with_extension("recovered"))?.is_none()
+            && read_job_file(&path.with_extension("started"))?.is_none(),
+        "Auftrag wurde bereits ausgefuehrt oder abgeschlossen"
+    );
+    // Ctrl+C goes to the foreground command. Keep this wrapper alive to
+    // record its result, including signal termination.
+    let _interrupts = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    record_job_group(path)?;
     let mut c = Command::new(&spec.argv[0]);
     c.env("PATH", cfg.command_path());
     c.args(&spec.argv[1..])
@@ -783,9 +980,10 @@ pub async fn run_job(path: &Path, cfg: &Config) -> Result<i32> {
     if !spec.direct {
         println!("Zur Verwaltung: unten anklicken oder Ctrl+B loslassen, dann w.\n");
     }
-    let code = match c.status().await {
-        Ok(status) => {
+    let code = match c.spawn() {
+        Ok(mut child) => {
             use std::os::unix::process::ExitStatusExt;
+            let status = child.wait().await?;
             status
                 .code()
                 .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
@@ -798,7 +996,8 @@ pub async fn run_job(path: &Path, cfg: &Config) -> Result<i32> {
     if adapted {
         let _ = write_interaction(&interaction, "done", "");
     }
-    write_result(path, code)?;
+    write_job_file(path, "result", &code.to_string())?;
+    drop(lease);
     if spec.direct {
         println!("\nAuftrag {} beendet, Exit {code}.", spec.id);
         return Ok(code);

@@ -69,7 +69,7 @@ def main():
             "ANSIBLE_LOCAL_TEMP": str(root / "ansible-tmp"),
             "TERM": "xterm-256color",
         }
-        subprocess.run([*cmd, "init", "--project", str(project)], env=env, check=True)
+        subprocess.run([*cmd, "--lang", "en", "init", "--project", str(project)], env=env, check=True)
         config = json.loads(cfg.read_text())
         assert not config["docker_enabled"] and not config["tmux_enabled"]
         # The direct path must work even if tmux is absent.
@@ -165,16 +165,25 @@ def main():
             print("PASS: standard project, real localhost playbook, Check mode and exit history")
             print("PASS: no tmux required, disabled feature APIs rejected, symlink excluded")
         finally:
-            if tty is not None:
-                os.close(tty)
-            if ui:
+            try:
+                if tty is not None:
+                    os.close(tty)
+                if ui:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(ui, signal.SIGTERM)
+                    try:
+                        wait_for(lambda: os.waitpid(ui, os.WNOHANG)[0], seconds=5)
+                    except AssertionError:
+                        with contextlib.suppress(ProcessLookupError):
+                            os.kill(ui, signal.SIGKILL)
+                        os.waitpid(ui, 0)
+            finally:
+                daemon.terminate()
                 try:
-                    os.kill(ui, signal.SIGTERM)
-                    os.waitpid(ui, 0)
-                except ProcessLookupError:
-                    pass
-            daemon.terminate()
-            daemon.wait(timeout=5)
+                    daemon.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    daemon.kill()
+                    daemon.wait(timeout=5)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,24 @@
 use crate::catalog::Entry;
 use anyhow::Result;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
+
+const JOBS: &str = "SELECT j.id,j.label,j.kind,j.state,j.pane,j.created,j.ended,j.code,a.at
+    FROM jobs j LEFT JOIN job_acknowledgements a ON a.job=j.id";
+
+fn job_row(r: &Row<'_>) -> rusqlite::Result<Value> {
+    Ok(json!({
+        "id":r.get::<_, String>(0)?,
+        "label":r.get::<_, String>(1)?,
+        "kind":r.get::<_, String>(2)?,
+        "state":r.get::<_, String>(3)?,
+        "pane":r.get::<_, Option<String>>(4)?,
+        "created":r.get::<_, String>(5)?,
+        "ended":r.get::<_, Option<String>>(6)?,
+        "code":r.get::<_, Option<i32>>(7)?,
+        "acknowledged_at":r.get::<_, Option<String>>(8)?,
+    }))
+}
 
 pub struct Db(pub Connection);
 impl Db {
@@ -77,10 +94,19 @@ impl Db {
         self.0.execute("UPDATE jobs SET state=?2,pane=COALESCE(?3,pane),code=?4,ended=CASE WHEN ?2 IN ('finished','failed','interrupted') THEN ?5 ELSE ended END WHERE id=?1",params![id,state,pane,code,chrono::Utc::now().to_rfc3339()])?;
         Ok(())
     }
+    /// Bounded history for display. Job control must use `job` or the active set.
     pub fn jobs(&self) -> Result<Vec<Value>> {
-        let mut s=self.0.prepare("SELECT j.id,j.label,j.kind,j.state,j.pane,j.created,j.ended,j.code,a.at FROM jobs j LEFT JOIN job_acknowledgements a ON a.job=j.id ORDER BY j.created DESC LIMIT 500")?;
-        let v=s.query_map([],|r|Ok(json!({"id":r.get::<_,String>(0)?,"label":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"state":r.get::<_,String>(3)?,"pane":r.get::<_,Option<String>>(4)?,"created":r.get::<_,String>(5)?,"ended":r.get::<_,Option<String>>(6)?,"code":r.get::<_,Option<i32>>(7)?,"acknowledged_at":r.get::<_,Option<String>>(8)?})))?.collect::<rusqlite::Result<_>>()?;
+        let mut s = self
+            .0
+            .prepare(&format!("{JOBS} ORDER BY j.created DESC LIMIT 500"))?;
+        let v = s.query_map([], job_row)?.collect::<rusqlite::Result<_>>()?;
         Ok(v)
+    }
+    pub fn job(&self, id: &str) -> Result<Option<Value>> {
+        Ok(self
+            .0
+            .query_row(&format!("{JOBS} WHERE j.id=?1"), [id], job_row)
+            .optional()?)
     }
     pub fn acknowledge(&mut self, id: &str) -> Result<()> {
         let tx = self.0.transaction()?;

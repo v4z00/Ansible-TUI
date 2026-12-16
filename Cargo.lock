@@ -597,13 +597,14 @@ dependencies = [
 
 [[package]]
 name = "ansible-tui"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "anyhow",
  "chrono",
  "clap",
  "crossterm",
  "fs2",
+ "libc",
  "ratatui",
  "rusqlite",
  "serde",

@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 
-def wait(fn, timeout=15):
+def wait(fn, timeout=15, *, description='Ansible TUI'):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         try:
@@ -28,7 +28,7 @@ def wait(fn, timeout=15):
         except (OSError, ConnectionError, KeyError):
             pass
         time.sleep(0.05)
-    raise AssertionError('Zeitlimit')
+    raise AssertionError(f'Zeitlimit: {description}')
 
 
 def main():
@@ -193,13 +193,19 @@ def main():
             daemon.terminate()
             daemon.wait(timeout=5)
             with sqlite3.connect(state / 'catalog.sqlite3') as db:
-                db.execute("UPDATE jobs SET state='unknown' WHERE id=?", (slow['id'],))
+                db.execute("UPDATE jobs SET state='unknown', pane=NULL WHERE id=?", (slow['id'],))
             daemon = subprocess.Popen([*cmd, 'serve'], stdout=log, stderr=log)
             wait(lambda: api('status'))
             j = next(j for j in api('jobs.list') if j['id'] == id)
             assert j['acknowledged_at'] and j['state'] == 'failed' and j['code'] == 7
             assert mux('display-message', '-p', '-t', slow['pane'], '#{pane_dead}').strip() == '0'
-            wait(lambda: any(j['id'] == slow['id'] and j['state'] == 'running' for j in api('jobs.list')))
+            # A lost start response is matched by the job ID stored on the pane.
+            wait(
+                lambda: any(
+                    j['id'] == slow['id'] and j['state'] == 'running' and j['pane'] == slow['pane']
+                    for j in api('jobs.list')
+                )
+            )
             api('job.stop', id=slow['id'], confirm=slow['id'])
             wait(lambda: any(j['id'] == slow['id'] and j['state'] in ['failed', 'finished'] for j in api('jobs.list')))
             wait(lambda: 'ansible-tui' not in mux('list-sessions', '-F', '#{session_name}').splitlines())
@@ -235,6 +241,12 @@ def main():
             foreground = wait(lambda: row if (row := api('jobs.list')[0])['pane'] else None)
             wait(lambda: mux('display-message', '-p', '-t', 'ansible-tui', '#{pane_id}').strip() == foreground['pane'])
             assert foreground['label'] == 'Ansible slow'
+            # A selected pane can still be launching its command. Ctrl+C sent
+            # before the workload starts cannot interrupt it.
+            wait(
+                lambda: 'HEARTBEAT' in mux('capture-pane', '-p', '-t', foreground['pane']),
+                description='Vordergrundauftrag hat noch keinen HEARTBEAT ausgegeben',
+            )
             sidebar = mux('show-options', '-v', '-t', 'ansible-tui', 'status-right').strip()
             assert 'Zur Verwaltung: Ctrl+B dann w' in mux('display-message', '-p', '-t', foreground['pane'], sidebar)
             assert not mux('display-message', '-p', '-t', ui2, sidebar).strip()
@@ -243,7 +255,34 @@ def main():
             wait(lambda: 'Verwaltung' not in mux('list-windows', '-t', 'ansible-tui', '-F', '#{window_name}'))
             assert mux('display-message', '-p', '-t', foreground['pane'], '#{pane_dead}').strip() == '0'
             api('job.stop', id=foreground['id'], confirm=foreground['id'])
-            wait(lambda: 'ansible-tui' not in mux('list-sessions', '-F', '#{session_name}').splitlines())
+            try:
+                wait(
+                    lambda: 'ansible-tui' not in mux('list-sessions', '-F', '#{session_name}').splitlines(),
+                    description='Ansible-TUI-Sitzung nach job.stop noch vorhanden',
+                )
+            except AssertionError as error:
+                with contextlib.suppress(RuntimeError, OSError):
+                    job = next((row for row in api('jobs.list') if row['id'] == foreground['id']), None)
+                    error.add_note(f'Vordergrundauftrag: {job!r}')
+                with contextlib.suppress(subprocess.CalledProcessError):
+                    panes = mux('list-panes', '-s', '-t', '=ansible-tui', '-F', '#{pane_id} dead=#{pane_dead}')
+                    sessions = mux('list-sessions', '-F', '#{session_name} attached=#{session_attached}')
+                    error.add_note(
+                        f'tmux-Sitzungen: {sessions.splitlines()!r}; Ansible-TUI-Panes: {panes.splitlines()!r}'
+                    )
+                raise
+            # A split created in the idle window before the first snapshot is foreign
+            # work. Only the original idle pane may be retired with the session.
+            subprocess.run([*cmd, 'session'], check=True)
+            split = mux('split-window', '-d', '-P', '-F', '#{pane_id}', '-t', 'ansible-tui:Bereit', 'sleep 60').strip()
+            time.sleep(10)
+            assert mux('display-message', '-p', '-t', split, '#{pane_dead}').strip() == '0'
+            mux('kill-pane', '-t', split)
+            wait(
+                lambda: 'ansible-tui' not in mux('list-sessions', '-F', '#{session_name}').splitlines(),
+                description='Reine Idle-Sitzung nicht aufgeraeumt',
+            )
+            print('PASS: Fremder Split im Idle-Fenster bleibt erhalten; reine Idle-Sitzung wird aufgeraeumt')
             print(
                 'PASS: Startmodus per echter TUI-Vorschau/Tab/Enter: Hintergrund belaesst UI, '
                 'Vordergrund oeffnet den neuen Auftrag; danach automatisch aufgeraeumt'

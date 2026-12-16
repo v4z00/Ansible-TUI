@@ -1,3 +1,28 @@
+0.3.4 – 2026-12-16
+Active and uncertain jobs stay under control regardless of how many newer jobs
+exist. Logs, acknowledgement and terminal cleanup also reach jobs beyond the
+500 entries shown in the history. New tmux jobs are identified by a job ID on
+their pane. The release dialog shows why a job is uncertain. Jobs from versions
+without an execution lease can be closed after confirming the documented checks.
+Foreground jobs require a client of this version, so a UI left open during the
+update cannot run a job under the wrong lock. Session cleanup keeps foreign split
+panes, including those in the idle window. Stop, capture and close refuse a pane
+whose job ID is missing unless a readable older job file matches.
+Update: let running jobs finish, close every open UI, then update and restart the
+service. No configuration or database migration is required. Before a downgrade, resolve uncertain jobs and keep the
+database and job files; older runners do not recognize every start fence.
+The installer accepts the two exact repository spellings used in signed tags,
+Ansible-TUI.git and ansible-tui.git, so that the signed 0.3.3 release installs.
+All other origins are rejected; signature, policy and revocation checks are
+unchanged. The setup supplied with 0.3.3 still rejects that tag. Use this
+install.sh from your trusted channel for 0.3.3.
+Terminal state is restored after interruptions. Initial configuration is written atomically.
+Unknown jobs retain their reservations until a verified result or confirmed
+recovery. Recovery checks the execution lease and local process state, records
+an audit event, and preserves an unknown exit code. Control jobs reject duplicate
+limit options, and Compose edits reserve the host and canonical file before
+taking the private backup.
+
 2026-12-06
 CI provisions OpenSSH in the Debian jobs and validates the grouped Dependabot configuration.
 CI checks repository Ruff settings and formatting. Weekly grouped dependency updates target staging.
