@@ -38,19 +38,19 @@
       "mode": "0644"
     },
     "CHANGELOG.de.txt": {
-      "sha256": "97c747b10f419e40b4631b78a53ad367ba87c8fe91bac1abed8c3e00bad4c952",
+      "sha256": "6a3d5b987af2b621d04807f730c8accfec4678b2d2327c59e4afd1a378a5c650",
       "mode": "0644"
     },
     "CHANGELOG.txt": {
-      "sha256": "60a17d158428a12107c302b965b9e8694ff77c14426cecd68a4107dbaa776caa",
+      "sha256": "f6159a258ff55f817986707b129a0278afc603f228d1843a897b8c1becf75ef4",
       "mode": "0644"
     },
     "Cargo.lock": {
-      "sha256": "2aa0338fcb8a52aca3d40a1ce570f2357f33573aad386c350ebae06b2f235d96",
+      "sha256": "f53822ac70035d10ef07e27c3e940ff2d397b7f539a306becd6b4cb3aa418d9d",
       "mode": "0644"
     },
     "Cargo.toml": {
-      "sha256": "cd5b55c1adb57820e03ed50a3a24da1049f06171e75db97ad5274284dae35629",
+      "sha256": "175d4bcc3acef126d6d4653399ef1282cddc96f3be253aa86a1d5b3b72a5583c",
       "mode": "0644"
     },
     "INSTALL.de.md": {

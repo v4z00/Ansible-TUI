@@ -1,8 +1,10 @@
-0.3.5 – 2026-12-16
+0.3.5 – 2026-12-17
 Debian users can launch signed Stable setup from a separately approved GitHub
-installer. INSTALL.md describes provisioning, options, updates and rollback.
+installer. INSTALL.md and INSTALL.de.md cover provisioning, installation,
+verification, updates and rollback.
 Public downloads use GitHub Raw without consuming the Contents API quota.
-Existing installations need no changes; no service is restarted by setup.
+No configuration or job database migration is required. Setup does not restart
+the service.
 
 0.3.4 – 2026-12-16
 Active and uncertain jobs stay under control regardless of how many newer jobs
