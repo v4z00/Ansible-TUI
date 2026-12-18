@@ -38,7 +38,7 @@ jobs:
           "${apt_command[@]}" update
           "${apt_command[@]}" install -y --no-install-recommends ca-certificates git openssh-client python3-venv build-essential curl tmux
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -48,7 +48,7 @@ jobs:
           printf "ANSIBLE_ROLES_PATH=%s\n" "$PWD/roles" >> "$GITHUB_ENV"
 
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
           toolchain: 1.95.0
           components: rustfmt, clippy
