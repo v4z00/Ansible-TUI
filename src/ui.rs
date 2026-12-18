@@ -2409,6 +2409,14 @@ enum TerminalState {
     Active,
 }
 
+/// Clear the fullscreen terminal and force a full redraw without querying the
+/// cursor position. Since ratatui 0.30, `Terminal::clear` sends a cursor
+/// position request and fails when the terminal does not answer in time.
+fn clear_screen<B: Backend>(terminal: &mut Terminal<B>) -> Result<(), B::Error> {
+    let area = terminal.size()?.into();
+    terminal.resize(area)
+}
+
 struct TerminalMode<'a> {
     watch: TerminalWatch,
     state: TerminalState,
@@ -2443,7 +2451,7 @@ impl TerminalMode<'_> {
     }
 
     fn resume(&mut self, terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> Result<()> {
-        let result = self.enter().and_then(|()| Ok(terminal.clear()?));
+        let result = self.enter().and_then(|()| Ok(clear_screen(terminal)?));
         if result.is_err() {
             let _ = self.restore();
         }
@@ -4248,7 +4256,7 @@ async fn event_loop(
                         let mut c = crate::runtime::tmux(cfg);
                         c.args(["select-window", "-t", &ui]);
                         let _ = crate::runtime::output(c, 5).await;
-                        terminal.clear()?;
+                        clear_screen(terminal)?;
                     }
                 }
             } else if let Some(job) = job {
@@ -4327,6 +4335,76 @@ mod tests {
         assert_eq!(error.to_string(), "raw reset failed");
         assert!(out.failed);
         assert!(out.bytes.ends_with(b"\x1b[?1049l\x1b[?25h"));
+    }
+
+    /// Test backend whose terminal never answers a cursor position request.
+    struct SilentCursor {
+        inner: ratatui::backend::TestBackend,
+        queries: usize,
+    }
+
+    impl Backend for SilentCursor {
+        type Error = io::Error;
+        fn draw<'a, I>(&mut self, content: I) -> io::Result<()>
+        where
+            I: Iterator<Item = (u16, u16, &'a ratatui::buffer::Cell)>,
+        {
+            self.inner.draw(content).map_err(|e| match e {})
+        }
+        fn hide_cursor(&mut self) -> io::Result<()> {
+            self.inner.hide_cursor().map_err(|e| match e {})
+        }
+        fn show_cursor(&mut self) -> io::Result<()> {
+            self.inner.show_cursor().map_err(|e| match e {})
+        }
+        fn get_cursor_position(&mut self) -> io::Result<Position> {
+            self.queries += 1;
+            Err(io::Error::other("cursor position not answered"))
+        }
+        fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> io::Result<()> {
+            self.inner
+                .set_cursor_position(position)
+                .map_err(|e| match e {})
+        }
+        fn clear(&mut self) -> io::Result<()> {
+            self.inner.clear().map_err(|e| match e {})
+        }
+        fn clear_region(&mut self, clear_type: ratatui::backend::ClearType) -> io::Result<()> {
+            self.inner.clear_region(clear_type).map_err(|e| match e {})
+        }
+        fn size(&self) -> io::Result<Size> {
+            self.inner.size().map_err(|e| match e {})
+        }
+        fn window_size(&mut self) -> io::Result<ratatui::backend::WindowSize> {
+            self.inner.window_size().map_err(|e| match e {})
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.inner.flush().map_err(|e| match e {})
+        }
+    }
+
+    #[test]
+    fn clear_screen_redraws_without_cursor_query() {
+        let mut t = Terminal::new(SilentCursor {
+            inner: ratatui::backend::TestBackend::new(12, 3),
+            queries: 0,
+        })
+        .unwrap();
+        t.draw(|f| f.render_widget(Paragraph::new("vorher"), f.area()))
+            .unwrap();
+        // The library clear asks the terminal and fails without an answer.
+        assert!(t.clear().is_err());
+        assert_eq!(t.backend().queries, 1);
+        clear_screen(&mut t).unwrap();
+        assert_eq!(t.backend().queries, 1);
+        t.backend().inner.assert_buffer_lines(["            "; 3]);
+        // The next frame is drawn completely, also where nothing changed.
+        t.draw(|f| f.render_widget(Paragraph::new("vorher"), f.area()))
+            .unwrap();
+        t.backend()
+            .inner
+            .assert_buffer_lines(["vorher      ", "            ", "            "]);
+        assert_eq!(t.backend().queries, 1);
     }
 
     fn render(m: &mut Model, w: u16, h: u16) -> (Terminal<ratatui::backend::TestBackend>, Screen) {

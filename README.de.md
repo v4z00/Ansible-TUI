@@ -53,7 +53,7 @@ Der lokale Dienst koordiniert Oberfläche, Inventory, Aufträge und SQLite-Verla
 | `integration/` | Controller-Anbindung |
 | `tests/` | Tests |
 
-Vorausgesetzt sind Debian 12/13, Rust und Cargo ab 1.88, Ansible (`ansible-playbook`, `ansible-inventory`), Git, Build-Werkzeuge und optional tmux. Das Installationskonto benötigt Zugriff auf Projekt, lokalen Zustand und benötigte Zielzugänge. Downloads und Abhängigkeiten benötigen Netzwerk; Inventory-Plugins und optionale Docker-Abfragen können konfigurierte Systeme kontaktieren. Ziele und Rechte vor Aufträgen prüfen.
+Vorausgesetzt sind Debian 12/13, Rust und Cargo ab 1.89, Ansible (`ansible-playbook`, `ansible-inventory`), Git, Build-Werkzeuge und optional tmux. Das Installationskonto benötigt Zugriff auf Projekt, lokalen Zustand und benötigte Zielzugänge. Downloads und Abhängigkeiten benötigen Netzwerk; Inventory-Plugins und optionale Docker-Abfragen können konfigurierte Systeme kontaktieren. Ziele und Rechte vor Aufträgen prüfen.
 
 ## Installation und Bedienung
 

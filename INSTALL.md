@@ -20,7 +20,7 @@ sudo apt-get update
 sudo apt-get install ca-certificates curl git python3 openssh-client build-essential util-linux
 ```
 
-Install Rust and Cargo 1.88 or later through your normal toolchain channel.
+Install Rust and Cargo 1.89 or later through your normal toolchain channel.
 Your project also needs `ansible-playbook` and `ansible-inventory` (from Debian
 `ansible-core` or the project's `.venv/bin`). Install tmux separately if using
 tmux-based sessions and jobs. The launcher doesn't install

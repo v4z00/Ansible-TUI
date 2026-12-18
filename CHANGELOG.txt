@@ -1,3 +1,9 @@
+Unreleased
+Building from source now requires Rust 1.89 because of the updated SQLite dependency.
+Catalog checksums and project status keys keep the same SHA-256 format after the
+dependency update. The interface redraws after foreground commands even when the
+terminal does not report its cursor position.
+
 0.3.5 – 2026-12-17
 Debian users can launch signed Stable setup from a separately approved GitHub
 installer. INSTALL.md and INSTALL.de.md cover provisioning, installation,

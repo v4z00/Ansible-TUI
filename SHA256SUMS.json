@@ -38,27 +38,27 @@
       "mode": "0644"
     },
     "CHANGELOG.de.txt": {
-      "sha256": "6a3d5b987af2b621d04807f730c8accfec4678b2d2327c59e4afd1a378a5c650",
+      "sha256": "cceb6364fc9f1c0b2ceed6a2a85dd414774a78be23c9abce2a02e1c8c75266f9",
       "mode": "0644"
     },
     "CHANGELOG.txt": {
-      "sha256": "f6159a258ff55f817986707b129a0278afc603f228d1843a897b8c1becf75ef4",
+      "sha256": "c54c2e9c0d3e2970ba4b298738ee5bfcf1b1b801c5e4578c9b45beabb6f237f0",
       "mode": "0644"
     },
     "Cargo.lock": {
-      "sha256": "f53822ac70035d10ef07e27c3e940ff2d397b7f539a306becd6b4cb3aa418d9d",
+      "sha256": "f69330887ea39c7762a4c1293ba39cbf10c8357f1c865d114f4a289d1fe027c6",
       "mode": "0644"
     },
     "Cargo.toml": {
-      "sha256": "175d4bcc3acef126d6d4653399ef1282cddc96f3be253aa86a1d5b3b72a5583c",
+      "sha256": "afe930a39ae7307fe419c4ee8357777d5cadb860654df1848435f5bcf3968162",
       "mode": "0644"
     },
     "INSTALL.de.md": {
-      "sha256": "cbb0b4577a7be1df178d49072b377f62e956a3839a67bdbee73534c701fe3920",
+      "sha256": "94afe7a32a9d1840a9964ed75c9c30af908b6b55bcdc32b335c7debe8b099065",
       "mode": "0644"
     },
     "INSTALL.md": {
-      "sha256": "fbea8af598f75bcfde7af66d59ec40c3aac178fb482da6dd7cc75e78a1cf86d7",
+      "sha256": "121f82472096467ca3d9d478900d00964cb248bb692958e260178a8997dfd855",
       "mode": "0644"
     },
     "LICENSE": {
@@ -66,11 +66,11 @@
       "mode": "0644"
     },
     "README.de.md": {
-      "sha256": "c6d2ac41d256991b099ee9d2f1272e5947957277198a08dcec5c3dbb04bffcf1",
+      "sha256": "4313efd7454365c1cd5cbd77d850897db70343f1da063d9a71dd95fb367f0853",
       "mode": "0644"
     },
     "README.md": {
-      "sha256": "e27e30b8055c8b4b0fd1ebfc2407c355f038d015d2ded8a959d85e1450ba5638",
+      "sha256": "a350ecb2582a9c11380828fb7a34f16aeba1754e47f549de6fcbeceb78105ebb",
       "mode": "0644"
     },
     "SECURITY.md": {
@@ -78,7 +78,7 @@
       "mode": "0644"
     },
     "THIRD_PARTY.txt": {
-      "sha256": "a0bd4ac067909565f95133ef6dccdea6590d88ff26f639710a553ee3bdb4633e",
+      "sha256": "cd1352dc7714405198c89e1a75c0b39d8bb8ca83ea4e3a6e367b0f811a47df28",
       "mode": "0644"
     },
     "descriptions/entwicklung.txt": {
@@ -86,7 +86,7 @@
       "mode": "0644"
     },
     "descriptions/installation.md": {
-      "sha256": "75a4d0c69fca3936c365b819e478af48636138b3b3ab8d7f931d9f59ad4c8146",
+      "sha256": "0d2dc25d601e52e3b893de5659d14f728fd28cd17686fbc2b9c5b3a82f8f4e77",
       "mode": "0644"
     },
     "descriptions/oberflaeche.md": {
@@ -110,7 +110,7 @@
       "mode": "0755"
     },
     "install.sh": {
-      "sha256": "82a3a10f734847a9f6a0e962b231dd068a5433d250f663b6f99cb9411621f3ad",
+      "sha256": "bbddc1808e3d004cdfcdb761456d4f0d0c54cd367d2f940a341236385776ad31",
       "mode": "0755"
     },
     "integration/ansible/strategy/mjh_linear.py": {
@@ -122,11 +122,11 @@
       "mode": "0644"
     },
     "src/catalog.rs": {
-      "sha256": "d1e4b9e36923f2b382e4701b28beb2fb2bff47b06afd31c902533295451595e4",
+      "sha256": "c21cb5141ca7dca6c8f7b20e049cf138ae007653ab5232013df9bfd8cbd69b4a",
       "mode": "0644"
     },
     "src/config.rs": {
-      "sha256": "d8fe575fbfea68e00869b556a9a244413a8491ec532fb98a511ecd86050e5887",
+      "sha256": "7b93ff220bff4d4c5d8a0c23f387649466853772a0d57cf4768fdf25a74858c1",
       "mode": "0644"
     },
     "src/db.rs": {
@@ -150,7 +150,7 @@
       "mode": "0644"
     },
     "src/ui.rs": {
-      "sha256": "2d79a208ca96dc16293357d357cab8e3e02a15cd16d56bd4c1a2724c2e6c5559",
+      "sha256": "5cd8d41d5a5354f3907ab9161ef5fc59e8985f04c36a02af31d9ac6f804b30a8",
       "mode": "0644"
     },
     "tests/ansible_adapter.py": {

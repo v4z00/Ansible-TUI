@@ -19,7 +19,7 @@ sudo apt-get update
 sudo apt-get install ca-certificates curl git python3 openssh-client build-essential util-linux
 ```
 
-Rust und Cargo ab 1.88 über den üblichen vertrauenswürdigen Weg installieren. `ansible-playbook` und `ansible-inventory` müssen verfügbar sein, etwa über `ansible-core` oder `.venv/bin` des Projekts. Für tmux-Betrieb zusätzlich tmux installieren. Der Launcher installiert keine Systempakete, startet keinen Dienst und plant keinen Neustart.
+Rust und Cargo ab 1.89 über den üblichen vertrauenswürdigen Weg installieren. `ansible-playbook` und `ansible-inventory` müssen verfügbar sein, etwa über `ansible-core` oder `.venv/bin` des Projekts. Für tmux-Betrieb zusätzlich tmux installieren. Der Launcher installiert keine Systempakete, startet keinen Dienst und plant keinen Neustart.
 
 `install-debian.sh`, den erwarteten SHA-256-Wert von **`install.sh`** für die gewählte Quelle und die root-verwaltete Stable-Policy unabhängig über einen vertrauenswürdigen Bereitstellungsweg beziehen. Die [Release-Trust-Anleitung](descriptions/installation.md#deutsch) beschreibt Policy, Signierer und Sperrliste. Ein Hash aus demselben ungeprüften Download belegt keine Echtheit. Herkunft des Launchers vor Ausführung prüfen. Das folgende Beispiel setzt voraus, dass die geprüfte Launcherdatei im aktuellen Verzeichnis liegt, `INSTALLER_SHA256` den unabhängig bestätigten Wert enthält und das aktuelle Verzeichnis ein vorhandenes Ansible-Projekt ist. Für eine nichtinteraktive Installation `--lang de` (oder `--lang en`) angeben, um eine Sprachabfrage zu vermeiden:
 

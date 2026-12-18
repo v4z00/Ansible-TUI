@@ -46,7 +46,7 @@ The local service coordinates the UI, inventory, jobs and SQLite history. Ansibl
 | `integration/` | Controller integration |
 | `tests/` | Tests |
 
-Debian 12/13, Rust and Cargo 1.88+, Ansible (`ansible-playbook` and `ansible-inventory`), Git, build tools and optionally tmux are required. The installation account needs access to its Ansible project, local state and necessary target credentials. Network access is needed for fetching releases and dependencies; inventory plugins and optional Docker polling may contact configured systems. Review targets and permissions before running jobs.
+Debian 12/13, Rust and Cargo 1.89+, Ansible (`ansible-playbook` and `ansible-inventory`), Git, build tools and optionally tmux are required. The installation account needs access to its Ansible project, local state and necessary target credentials. Network access is needed for fetching releases and dependencies; inventory plugins and optional Docker polling may contact configured systems. Review targets and permissions before running jobs.
 
 ## Commands, configuration and security
 

@@ -1,3 +1,9 @@
+Unveröffentlicht
+Der Quellbuild benötigt wegen der aktualisierten SQLite-Abhängigkeit Rust 1.89.
+Katalogprüfsummen und Projektstatusschlüssel behalten ihr SHA-256-Format.
+Nach Vordergrundbefehlen zeichnet die Oberfläche auch in Terminals neu,
+die ihre Cursorposition nicht melden.
+
 0.3.5 – 2026-12-17
 Unter Debian lässt sich der signierte Stable-Installer über eine getrennt
 freigegebene GitHub-Datei starten. INSTALL.de.md und INSTALL.md beschreiben

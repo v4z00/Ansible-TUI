@@ -148,11 +148,7 @@ impl Config {
     ) -> Result<Self> {
         let project = project.canonicalize().context("Ansible-Projektpfad")?;
         anyhow::ensure!(project.is_dir(), "Ansible-Projekt muss ein Ordner sein");
-        use sha2::{Digest, Sha256};
-        let key = format!(
-            "{:x}",
-            Sha256::digest(project.as_os_str().as_encoded_bytes())
-        );
+        let key = crate::catalog::sha256_hex(project.as_os_str().as_encoded_bytes());
         // Keep the per-project path short for Unix sockets.
         let state = Self::data_dir().join(&key[..12]);
         Ok(Self {

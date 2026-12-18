@@ -296,7 +296,7 @@ if [[ -e "$release" || -L "$release" ]]; then
     binary="$release/ansible-tui"
 else
     if [[ -x "$HOME/.cargo/bin/cargo" ]]; then export PATH="$HOME/.cargo/bin:$PATH"; fi
-    command -v cargo >/dev/null || die "Rust/Cargo ab 1.88 ist erforderlich."
+    command -v cargo >/dev/null || die "Rust/Cargo ab 1.89 ist erforderlich."
     command -v cc >/dev/null || die "Ein C-Compiler ist erforderlich (Debian: build-essential)."
 
     printf 'Lade und baue %s ...\n' "$tag"

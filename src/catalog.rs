@@ -109,6 +109,17 @@ impl Entry {
         self.i18n.clear();
     }
 }
+/// Lowercase hex SHA-256, byte-identical to the former `format!("{:x}", digest)`.
+/// sha2 0.11 digests no longer implement `LowerHex`.
+pub(crate) fn sha256_hex(data: impl AsRef<[u8]>) -> String {
+    use std::fmt::Write;
+    Sha256::digest(data)
+        .iter()
+        .fold(String::with_capacity(64), |mut out, byte| {
+            let _ = write!(out, "{byte:02x}");
+            out
+        })
+}
 fn files(path: &Path, out: &mut Vec<PathBuf>, depth: usize) -> Result<()> {
     if !path.exists() {
         return Ok(());
@@ -170,7 +181,7 @@ pub fn parse_document(text: &str) -> Result<Entry> {
         }
     }
     entry.body = format!("{}\n{}", body.trim(), tail.trim());
-    entry.hash = format!("{:x}", Sha256::digest(text));
+    entry.hash = sha256_hex(text);
     Ok(entry)
 }
 
@@ -195,7 +206,7 @@ fn parse_catalog_file(text: &str, path: &str) -> Result<Entry> {
         reference: path.into(),
         title,
         body: text.trim().into(),
-        hash: format!("{:x}", Sha256::digest(text)),
+        hash: sha256_hex(text),
         ..Default::default()
     })
 }
@@ -287,7 +298,7 @@ pub fn scan(root: &Path) -> Result<(Vec<Entry>, Vec<String>)> {
                             )
                         })
                         .and_then(|p| fs::read(p).ok())
-                        .is_some_and(|b| format!("{:x}", Sha256::digest(b)) == *hash);
+                        .is_some_and(|b| sha256_hex(b) == *hash);
                     if !valid {
                         e.documented = false;
                         e.stale_sources = true;
@@ -520,6 +531,17 @@ pub fn arguments(entry: &Entry, values: &Value) -> Result<Vec<String>> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn sha256_hex_keeps_the_lowercase_format() {
+        assert_eq!(
+            sha256_hex("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+    }
     #[test]
     fn explicit_static_groups_are_safe_but_ambiguous_scopes_never_guess_all() {
         assert_eq!(
